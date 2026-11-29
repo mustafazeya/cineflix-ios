@@ -1,6 +1,24 @@
 import SwiftUI
 import WebKit
 
+/// The last events of the preview player, kept in the app (Settings, Playback, Preview log) and in Documents/preview-log.txt, so a clip
+/// that does not play on a device can be explained.
+@MainActor
+enum PreviewLog {
+    private(set) static var lines: [String] = []
+    private static let stamp: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss.SSS"; return f }()
+
+    static func add(_ text: String) {
+        lines.append("\(stamp.string(from: Date())) \(text)")
+        if lines.count > 80 { lines.removeFirst(lines.count - 80) }
+        if let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+            try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("preview-log.txt"), atomically: true, encoding: .utf8)
+        }
+    }
+
+    static var text: String { lines.isEmpty ? "Nothing yet." : lines.joined(separator: "\n") }
+}
+
 /// A short muted clip of a title's trailer, played behind the artwork (Home hero, details page). It fades in once the clip is really
 /// playing and muted, runs about 20 seconds and fades out. Anything that goes wrong (no trailer, no connection, a refused embed,
 /// Low Power Mode) simply leaves the still picture. Turn it off in Settings, Playback.
@@ -24,7 +42,7 @@ struct PreviewClip: View {
 
     static let length = 24
     private static let trailerStart = 6
-    private static let giveUp = 12.0
+    private static let giveUp = 16.0
 
     private var allowed: Bool { settings.previews && active && appeared && scenePhase == .active && !ProcessInfo.processInfo.isLowPowerModeEnabled }
 
@@ -55,18 +73,23 @@ struct PreviewClip: View {
 
     private func start() async {
         playing = false
-        guard allowed else { return }
+        guard allowed else {
+            if appeared, active { PreviewLog.add("not allowed: setting \(settings.previews) scene \(scenePhase == .active) lowPower \(ProcessInfo.processInfo.isLowPowerModeEnabled)") }
+            return
+        }
         try? await Task.sleep(for: .seconds(settle))
         guard !Task.isCancelled else { return }
         let found: String?
         if let key { found = key } else { found = await settings.tmdb.trailerKey(ref) }
-        guard !Task.isCancelled, let found else { return }
+        guard !Task.isCancelled else { return }
+        guard let found else { PreviewLog.add("no trailer for \(ref.id)"); return }
+        PreviewLog.add("play \(found) for \(ref.id)")
         PreviewPlayer.shared.play(key: found, start: Self.trailerStart, end: Self.trailerStart + Self.length, owner: owner,
                                   onPlaying: { withAnimation(.easeIn(duration: 0.8)) { playing = true } },
                                   onDone: { stop() })
         // No playing clip by then: remove it, the picture stays.
         try? await Task.sleep(for: .seconds(Self.giveUp))
-        if !Task.isCancelled, !playing { PreviewPlayer.shared.stop(owner: owner) }
+        if !Task.isCancelled, !playing { PreviewLog.add("gave up on \(found)"); PreviewPlayer.shared.stop(owner: owner) }
     }
 }
 
@@ -111,6 +134,10 @@ final class PreviewPlayer: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     /// The player page has loaded, so its functions can be called. A clip asked for before that waits.
     private var pageLoaded = false
     private var waiting: String?
+    /// YouTube's player has been created inside the page (its script can fail to load, for instance with no connection at launch).
+    private var playerReady = false
+    private var reloads = 0
+    private var lastReload = Date.distantPast
 
     /// Loads the player in the background (YouTube's script, the player itself), so the first clip does not wait for it.
     func warm() { _ = view() }
@@ -138,13 +165,26 @@ final class PreviewPlayer: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         web.isUserInteractionEnabled = false
         // The page's address gives the YouTube player a valid origin; without one, embeds fail with error 153.
         web.loadHTMLString(Self.html, baseURL: URL(string: "https://www.zeyamustafa.online/"))
+        PreviewLog.add("player created, lowPower \(ProcessInfo.processInfo.isLowPowerModeEnabled)")
         self.web = web
         return web
+    }
+
+    /// Starts the player page again (its process was ended by the system, or YouTube's script never loaded).
+    private func reload(_ why: String) {
+        guard let web, Date().timeIntervalSince(lastReload) > 2 else { return }
+        lastReload = Date()
+        reloads += 1
+        PreviewLog.add("reload \(reloads): \(why)")
+        pageLoaded = false
+        playerReady = false
+        web.loadHTMLString(Self.html, baseURL: URL(string: "https://www.zeyamustafa.online/"))
     }
 
     func attach(to container: UIView, owner: UUID) {
         let web = view()
         self.owner = owner
+        if pageLoaded, !playerReady, Date().timeIntervalSince(lastReload) > 8 { reload("player not ready when shown") }
         if web.superview !== container {
             web.removeFromSuperview()
             web.frame = container.bounds
@@ -158,19 +198,49 @@ final class PreviewPlayer: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         let safe = key.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
         expectedKey = safe
         revealed = false
+        heardPlayer = false
         self.onPlaying = onPlaying
         self.onDone = onDone
         run("cfLoad('\(safe)',\(start),\(end))")
+        // Nothing heard from the player: it is dead or never started, so start it again and ask once more.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self, self.expectedKey == safe, !self.revealed, !self.heardPlayer else { return }
+            self.reload("no answer for \(safe)")
+            self.run("cfLoad('\(safe)',\(start),\(end))")
+        }
     }
 
+    /// Something came back from the player for the current clip.
+    private var heardPlayer = false
+
     private func run(_ script: String) {
-        if pageLoaded { view().evaluateJavaScript(script) { _, _ in } } else { waiting = script }
+        if pageLoaded {
+            view().evaluateJavaScript(script) { [weak self] _, error in
+                if let error { Task { @MainActor in PreviewLog.add("script failed: \(error.localizedDescription)"); self?.reload("script failed") } }
+            }
+        } else { waiting = script }
     }
 
     nonisolated func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
         MainActor.assumeIsolated {
             pageLoaded = true
+            PreviewLog.add("page loaded")
             if let script = waiting { waiting = nil; web.evaluateJavaScript(script) { _, _ in } }
+        }
+    }
+
+    nonisolated func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
+        MainActor.assumeIsolated { reload("web content process ended") }
+    }
+
+    nonisolated func webView(_ web: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        MainActor.assumeIsolated { PreviewLog.add("page failed: \(error.localizedDescription)") }
+    }
+
+    nonisolated func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        MainActor.assumeIsolated {
+            PreviewLog.add("page failed: \(error.localizedDescription)")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.reload("page did not load") }
         }
     }
 
@@ -193,7 +263,16 @@ final class PreviewPlayer: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     }
 
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], let expectedKey else { return }
+        guard let body = message.body as? [String: Any] else { return }
+        if body["ready"] != nil { playerReady = true; PreviewLog.add("youtube player ready"); return }
+        if body["scriptError"] != nil {
+            PreviewLog.add("youtube script did not load")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.reload("youtube script did not load") }
+            return
+        }
+        guard let expectedKey else { return }
+        heardPlayer = true
+        PreviewLog.add("player says \(body["error"] != nil ? "error \(body["error"] ?? "")" : "state \(body["state"] ?? "")") muted \(body["muted"] ?? "-") id \(body["id"] ?? "-")")
         if body["error"] != nil, (body["id"] as? String) == expectedKey || body["id"] == nil {
             let done = onDone
             self.expectedKey = nil
@@ -246,12 +325,12 @@ final class PreviewPlayer: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     function cfStop(){queued=null;if(ready){try{player.stopVideo()}catch(e){}}}
     function onYouTubeIframeAPIReady(){
       player=new YT.Player('p',{playerVars:{autoplay:1,mute:1,controls:0,disablekb:1,fs:0,rel:0,playsinline:1,iv_load_policy:3,modestbranding:1,origin:'https://www.zeyamustafa.online'},
-        events:{onReady:function(e){ready=true;player.mute();if(queued){cfLoad(queued[0],queued[1],queued[2]);queued=null}},
+        events:{onReady:function(e){ready=true;post({ready:1});player.mute();if(queued){cfLoad(queued[0],queued[1],queued[2]);queued=null}},
                 onStateChange:function(e){post({state:e.data,muted:player.isMuted(),id:id()})},
                 onError:function(e){post({error:e.data,id:id()})}}});
     }
     </script>
-    <script src="https://www.youtube.com/iframe_api"></script></body></html>
+    <script src="https://www.youtube.com/iframe_api" onerror="post({scriptError:1})"></script></body></html>
     """
 }
 

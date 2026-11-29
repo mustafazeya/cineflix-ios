@@ -184,6 +184,7 @@ struct SettingsView: View {
             Section {
                 Toggle("Autoplay next episode", isOn: $s.autoplayNext)
                 Toggle("Preview clips", isOn: $s.previews).accessibilityIdentifier("previews-toggle")
+                NavigationLink("Preview log") { PreviewLogView() }
             } header: {
                 Text("Playback")
             } footer: {
@@ -269,5 +270,21 @@ struct SettingsView: View {
             lines.append("Server: not configured")
         }
         status = lines.joined(separator: "\n")
+    }
+}
+
+
+/// What the preview player did lately, for finding out why a clip does not play.
+private struct PreviewLogView: View {
+    var body: some View {
+        ScrollView {
+            Text(PreviewLog.text)
+                .font(.system(size: 11, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+        }
+        .navigationTitle("Preview log")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
