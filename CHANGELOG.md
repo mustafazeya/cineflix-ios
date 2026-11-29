@@ -7,6 +7,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 - Preview clips: a short muted piece of the trailer (about 24 seconds) plays behind the Home hero and the title page, like a billboard. It starts a moment after you settle on a title, fades in once it is really playing, fades out at the end, and stops when you swipe to another page, leave the screen or put the app in the background. Nothing plays in Low Power Mode, and there is a Preview clips switch under Settings, Playback
+- Skip Intro and Skip Recap: a button while the video is inside a known intro or recap (TheIntroDB timestamps for TMDB titles), in the system player and in player pages
+- Server fallback: when the server in use cannot play a title (the check fails, the title is not there, or the system player reports an error), the next server in the priority order is tried and the player says "Switched to Garage". The server chosen in Settings stays
 - Server priority: the list shows 1, 2, 3 and can be reordered: tap Edit and drag, or swipe right for Up and Down
 - Search forgives typos: a swapped, missing, extra or wrong letter ("avangers", "breking bad", "game of thorns") still finds the title. If TMDB's own search finds little, likely corrections of what was typed are searched too, along with a list of popular titles kept on this phone for a week, and everything is ranked by how close the title is
 - Stream URL suffix per server, added exactly as typed after the title part: `{server}/movie/{id}{suffix}` and `{server}/tv/{id}/{season}/{episode}{suffix}` (for example `?server=2` or `/hindi`). It is part of the server list that syncs with the account
@@ -23,6 +25,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Chromecast: a Cast button on Home and in the player; what you play goes to the TV and the phone becomes its remote (seek, play/pause, volume, subtitles, next episode). MEGA files and other links are served to the TV from the phone. AirPlay button in the player for normal video links
 
 ### Fixed
+- "Stream server error (403)" when switching to a server that refuses the app's own pre-check (servers that guard against hot-linking): such a server is now opened as a web page, where it answers itself. A new server starts with the stream type of the one in use
 - Switching the active server could be undone by another device when this phone's clock was off: versions of the shared server list now come from the sync server's clock, and an edit made here that is not sent yet always wins
 
 ## [1.0.0] - 2026-11-02

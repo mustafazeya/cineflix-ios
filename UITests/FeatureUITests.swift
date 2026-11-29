@@ -975,6 +975,59 @@ final class FuzzySearchUITests: FeatureTestCase {
     }
 }
 
+/// Skip Intro: the button shows while the position is inside the intro and jumps to its end. Needs the media stand-in
+/// (node scripts/ui-test-servers/mock-media.js <video of about 25 s>, port 8160), which also answers for TheIntroDB.
+final class SkipIntroUITests: FeatureTestCase {
+    override class var extraArguments: [String] {
+        ["-cf.streamBase", "http://127.0.0.1:8160", "-cf.streamType", "video", "-cf.introBase", "http://127.0.0.1:8160/v4/media", "-cf.testClock", "YES", "-cf.nextMinLength", "999"]
+    }
+
+    private func clock() -> Int { Int(app.staticTexts["player-clock"].firstMatch.label) ?? -1 }
+
+    @MainActor func testSkipIntroJumpsToTheEndOfTheIntro() throws {
+        let ids = signIn(profiles: [["name": "Mum"]])
+        Mock.seed(email, ids["Mum"] ?? "", [Mock.progress("tv", 8001, title: "Kikis Club", position: 1, season: 1, episode: 1)])
+        choose("Mum")
+        if !eventually(6, { !app.staticTexts["Who's watching?"].exists }) { app.buttons["profile-Mum"].tap() }
+        goHome()
+        let card = app.buttons["continue-tv:8001"]
+        scrollTo(card, maxSwipes: 2)
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+        XCTAssertTrue(app.buttons["Subtitles"].waitForExistence(timeout: 20), "player opened")
+        let skip = app.buttons["skip-button"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 20), "Skip Intro offered inside the intro")
+        shot("si01-offer")
+        skip.tap()
+        XCTAssertTrue(eventually(10) { self.clock() >= 9 }, "jumped past the intro (clock \(clock()))")
+        XCTAssertTrue(eventually(5) { !self.app.buttons["skip-button"].exists }, "the button is gone after the intro")
+    }
+}
+
+/// When the server in use cannot play a title, the next one in the priority order is used and the player says so.
+final class ServerFallbackUITests: FeatureTestCase {
+    override class var extraArguments: [String] {
+        let servers = "a|Broken|http://127.0.0.1:8199|video;b|Garage|http://127.0.0.1:8160|video"
+        return ["-cf.testServers", servers, "-cf.testClock", "YES", "-cf.introBase", "http://127.0.0.1:8160/v4/media"]
+    }
+
+    private func clock() -> Int { Int(app.staticTexts["player-clock"].firstMatch.label) ?? -1 }
+
+    @MainActor func testBrokenServerFallsBackToTheNextOne() throws {
+        let ids = signIn(profiles: [["name": "Mum"]])
+        Mock.seed(email, ids["Mum"] ?? "", [Mock.progress("tv", 8001, title: "Kikis Club", position: 1, season: 1, episode: 1)])
+        choose("Mum")
+        if !eventually(6, { !app.staticTexts["Who's watching?"].exists }) { app.buttons["profile-Mum"].tap() }
+        goHome()
+        let card = app.buttons["continue-tv:8001"]
+        scrollTo(card, maxSwipes: 2)
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+        XCTAssertTrue(app.staticTexts["server-note"].waitForExistence(timeout: 40), "the player says it switched")
+        XCTAssertEqual(app.staticTexts["server-note"].label, "Switched to Garage")
+        shot("sf01-switched")
+        XCTAssertTrue(eventually(30) { self.clock() >= 3 }, "it plays from the second server (clock \(clock()))")
+    }
+}
+
 /// A short muted clip of the trailer plays behind the Home hero. Needs the internet (the clip comes from YouTube).
 final class PreviewClipUITests: FeatureTestCase {
     override class var extraArguments: [String] { ["-cf.previews", "YES"] }

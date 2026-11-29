@@ -336,6 +336,8 @@ final class WebPageControl {
     weak var web: WKWebView?
     /// Silences (or restores) the page's video while it is open out of sight.
     var mute: ((Bool) -> Void)?
+    /// Jumps the page's main video to a time (skip intro).
+    var seek: ((Double) -> Void)?
 
     /// Cookies the page's browser holds that apply to `url`.
     func cookies(for url: URL) async -> [HTTPCookie] {

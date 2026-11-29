@@ -18,6 +18,17 @@ struct PlayerScreen: View {
     /// The user chose to watch on the phone although a TV is connected.
     @State private var localOnly = false
     @State private var track = PositionTrack()
+    /// Skip intro / recap: when they run (from TheIntroDB), the button on offer, and the handles to seek the video that is playing.
+    @State private var intro = IntroSegments()
+    @State private var skipOffer: SkipOffer?
+    @State private var videoControl = VideoControl()
+    /// "Switched to Garage": the title could not be played from the server in use, so the next one in the priority order was used.
+    @State private var serverNote: String?
+    /// The server in use when it is not the one chosen in Settings (a fallback), kept while this player stays open, and the servers
+    /// already tried for the video on screen.
+    @State private var inUseServerID: String?
+    @State private var triedServers: [String] = []
+    @State private var retryID: UUID?
 
     /// The playing position, kept outside @State so its quarter-second updates do not redraw the screen.
     final class PositionTrack {
@@ -89,10 +100,11 @@ struct PlayerScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .video(let url):
                 VideoPlayerView(subtitles: subtitles, url: url, access: !nativeViaPhone && nativeStream?.url == url ? nativeStream : nil, resume: request.resume,
-                                onProgress: { [id = request.id] p, d in progressed(p, d, for: id) }, onClock: { subtitles.setClock(position: $0, paused: $1); track.position = $0; track.paused = $1 },
+                                onProgress: { [id = request.id] p, d in progressed(p, d, for: id) }, onClock: { subtitles.setClock(position: $0, paused: $1); track.position = $0; track.paused = $1; checkSkip($0) },
                                 onEnd: { [id = request.id] in ended(for: id) },
-                                onTouch: touched, onControls: systemControls,
+                                onTouch: touched, control: videoControl, onControls: systemControls,
                                 onFail: pageURL == nil ? nil : { [id = request.id] in if id == request.id { nativeFailed(url) } },
+                                onError: pageURL != nil ? nil : { [id = request.id] in if id == request.id { playbackFailed() } },
                                 onFailDetail: { nativeError = $0 })
                     .ignoresSafeArea()
                     .id("\(request.id)-\(playerEpoch)")
@@ -165,6 +177,41 @@ struct PlayerScreen: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 84)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            if let offer = skipOffer, upNext == nil || ending == nil, !isFailed {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        Button(action: { skip(offer) }) {
+                            Label(offer.label, systemImage: "forward.fill")
+                                .font(.system(size: 17, weight: .semibold))
+                                .padding(.horizontal, 6)
+                                .frame(height: 44)
+                        }
+                        .buttonStyle(.glass)
+                        .accessibilityIdentifier("skip-button")
+                    }
+                }
+                .padding(.horizontal, 16)
+                // Above the system player's own controls while they are showing.
+                .padding(.bottom, chromeShown ? 150 : 70)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+
+            if let serverNote {
+                VStack {
+                    Text(serverNote)
+                        .font(.system(size: 14, weight: .semibold))
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(.black.opacity(0.7), in: Capsule())
+                        .accessibilityIdentifier("server-note")
+                    Spacer()
+                }
+                .padding(.top, 60)
+                .allowsHitTesting(false)
+                .transition(.opacity)
             }
 
             HStack {
@@ -261,9 +308,22 @@ struct PlayerScreen: View {
         .background(Color.black)
     }
 
+    /// Offers "Skip Intro" or "Skip Recap" while the position is inside a known segment.
+    private func checkSkip(_ position: Double) {
+        let offer = intro.offer(at: position)
+        if offer != skipOffer { withAnimation(.easeOut(duration: 0.2)) { skipOffer = offer } }
+    }
+
+    private func skip(_ offer: SkipOffer) {
+        withAnimation(.easeOut(duration: 0.2)) { skipOffer = nil }
+        if case .page = phase { pageControl.seek?(offer.to) } else { videoControl.seek(to: offer.to) }
+        track.position = offer.to
+    }
+
     /// The page's own clock follows the largest video in any frame, which is also the one to continue from.
     private func pageClock(position: Double, paused: Bool, weight: Double) {
         subtitles.setClock(position: position, paused: paused, weight: weight)
+        checkSkip(position)
         if weight >= track.clockWeight || Date().timeIntervalSince(track.clockAt) > 1.5 {
             track.position = position
             track.clockWeight = weight
@@ -529,6 +589,7 @@ struct PlayerScreen: View {
 
     private func resolve() async {
         touched()
+        if retryID != request.id { triedServers = [] }
         pageRevealed = false
         preferPage = false
         pageTrace = ""
@@ -550,8 +611,17 @@ struct PlayerScreen: View {
         if request.resumeKey != nil, request.resume == 0 { request.resume = library.resumePosition(request.resumeKey) }
         track.position = request.resume
         phase = .resolving
+        intro = IntroSegments()
+        skipOffer = nil
         loadSavedSubtitle()
         Task { await prefetchNext() }
+        if !request.isCustom, request.mega == nil {
+            let id = request.id
+            Task {
+                let found = await IntroDB.segments(request.ref.type, id: request.ref.id, season: request.season, episode: request.episode)
+                if id == request.id { intro = found }
+            }
+        }
         do {
             if let m = request.mega {
                 let download = try await megaDownload(m)
@@ -561,7 +631,7 @@ struct PlayerScreen: View {
             }
             let found: Playback
             if let link = request.link { found = try await settings.server.resolveLink(link) }
-            else { found = try await settings.server.resolve(request.ref, season: request.season, episode: request.episode) }
+            else { found = try await resolveWithFallback() }
             switch found {
             case .video(let url): phase = .video(url)
             case .page(let url): phase = .page(url)
@@ -574,6 +644,57 @@ struct PlayerScreen: View {
         } catch {
             phase = .failed(error.localizedDescription)
         }
+    }
+
+    private func inUseServer() -> MediaServer {
+        inUseServerID.flatMap { id in settings.servers.first { $0.id == id } }.map { settings.mediaServer($0) } ?? settings.server
+    }
+
+    private func announce(_ server: ServerProfile) {
+        let note = "Switched to \(server.name)"
+        withAnimation { serverNote = note }
+        Task {
+            try? await Task.sleep(for: .seconds(3.5))
+            if serverNote == note { withAnimation { serverNote = nil } }
+        }
+    }
+
+    /// The server in use first; if it cannot play the title, the next ones in the priority order (this playback only: the server chosen in Settings stays).
+    private func resolveWithFallback() async throws -> Playback {
+        var tried = triedServers.isEmpty ? [inUseServerID ?? settings.activeServerID ?? ""] : triedServers
+        var server = inUseServer()
+        while true {
+            do {
+                let found = try await server.resolve(request.ref, season: request.season, episode: request.episode)
+                triedServers = tried
+                return found
+            } catch {
+                guard let next = settings.nextServer(excluding: tried) else { throw error }
+                tried.append(next.id)
+                inUseServerID = next.id
+                server = settings.mediaServer(next)
+                announce(next)
+            }
+        }
+    }
+
+    /// The system player could not play the stream of a title from the server: start it again, from where it was, on the next server.
+    private func playbackFailed() {
+        guard !request.isCustom, request.mega == nil else { return }
+        guard let next = settings.nextServer(excluding: triedServers.isEmpty ? [inUseServerID ?? settings.activeServerID ?? ""] : triedServers) else {
+            phase = .failed(nativeError.isEmpty ? "This title could not be played from your media server." : nativeError)
+            return
+        }
+        triedServers = (triedServers.isEmpty ? [inUseServerID ?? settings.activeServerID ?? ""] : triedServers) + [next.id]
+        inUseServerID = next.id
+        announce(next)
+        // The failed player must go before the new request starts, or a player for the same dead address would be made for it.
+        phase = .resolving
+        var again = request
+        again.id = UUID()
+        again.resume = max(track.position, request.resume)
+        retryID = again.id
+        request = again
     }
 
     private func megaDownload(_ m: MegaPlay) async throws -> MegaDownload {
@@ -717,6 +838,12 @@ final class TouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
 
 // MARK: - Native player
 
+/// Seeks the native player on behalf of the screen around it.
+final class VideoControl {
+    weak var player: AVPlayer?
+    func seek(to seconds: Double) { player?.seek(to: CMTime(seconds: seconds, preferredTimescale: 600)) }
+}
+
 struct VideoPlayerView: UIViewControllerRepresentable {
     let subtitles: SubtitleController
     let url: URL
@@ -728,9 +855,13 @@ struct VideoPlayerView: UIViewControllerRepresentable {
     let onClock: (Double, Bool) -> Void
     let onEnd: () -> Void
     var onTouch: (() -> Void)?
+    /// Lets the screen seek this player (skip intro).
+    var control: VideoControl?
     /// Whether the system player's own controls are on screen. Called when that changes.
     var onControls: ((Bool) -> Void)?
     var onFail: (() -> Void)?
+    /// The player itself reported an error (a refused or unreadable stream), as opposed to nothing starting in time.
+    var onError: (() -> Void)?
     /// What went wrong, in words (HTTP status of the failing request, or the player's own message), shown so a refused stream can be understood.
     var onFailDetail: ((String) -> Void)?
 
@@ -789,6 +920,7 @@ struct VideoPlayerView: UIViewControllerRepresentable {
             }
             let player = AVPlayer(playerItem: item)
             self.player = player
+            parent.control?.player = player
 
             // Nothing playing 25 seconds in, and no error either: say so instead of leaving a black screen.
             watchdog = Timer.scheduledTimer(withTimeInterval: 25, repeats: false) { [weak self] _ in
@@ -819,6 +951,7 @@ struct VideoPlayerView: UIViewControllerRepresentable {
                         }
                         self?.parent.onFailDetail?(detail)
                         self?.parent.onFail?()
+                        self?.parent.onError?()
                         return
                     }
                     guard let self, item.status == .readyToPlay, !self.didSeek else { return }
@@ -826,6 +959,7 @@ struct VideoPlayerView: UIViewControllerRepresentable {
                     if let problem = await Self.videoProblem(of: item.asset) {
                         self.parent.onFailDetail?(problem)
                         self.parent.onFail?()
+                        self.parent.onError?()
                         return
                     }
                     self.didSeek = true
@@ -1089,6 +1223,7 @@ struct WebPlayerView: UIViewRepresentable {
         control.web = web
         let coordinator = context.coordinator
         control.mute = { [weak web, weak coordinator] on in if let web { coordinator?.setMuted(on, web: web) } }
+        control.seek = { [weak web, weak coordinator] seconds in if let web { coordinator?.seek(seconds, web: web) } }
         web.navigationDelegate = context.coordinator
         web.load(URLRequest(url: url))
         return web
@@ -1150,6 +1285,13 @@ struct WebPlayerView: UIViewRepresentable {
         /// The page starts silent (it is hidden while the app looks for its stream). Once the page is shown the app
         /// stops touching its sound, in every frame, including frames and reloads that appear later.
         private var muted = true
+
+        /// Moves the largest video, in the page and in every frame, to the time.
+        func seek(_ seconds: Double, web: WKWebView) {
+            let script = "(function(){var best=null,a=-1;document.querySelectorAll('video').forEach(function(v){var r=v.getBoundingClientRect(),s=r.width*r.height;if(s>a){a=s;best=v}});if(best)best.currentTime=\(seconds);})();"
+            web.evaluateJavaScript(script) { _, _ in }
+            frames.values.forEach { web.evaluateJavaScript(script, in: $0, in: .page) { _ in } }
+        }
 
         func setMuted(_ on: Bool, web: WKWebView) {
             muted = on

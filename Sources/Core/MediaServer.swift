@@ -115,6 +115,8 @@ struct MediaServer: Sendable {
         defer { bytes.task.cancel() }
         guard let http = resp as? HTTPURLResponse else { return .video(url) }
         if http.statusCode == 404 { throw ServerError.notAvailable }
+        // The check comes from the app itself, which servers that guard against hot-linking refuse. The player page loads fine, so open it as a page.
+        if http.statusCode == 403 { return .page(url) }
         guard (200..<400).contains(http.statusCode) else { throw ServerError.http(http.statusCode) }
 
         let type = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()

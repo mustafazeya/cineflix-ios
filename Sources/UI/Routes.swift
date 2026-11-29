@@ -23,7 +23,7 @@ extension View {
 
 /// What the player screen should play. Identifiable so it can drive a full-screen cover.
 struct PlaybackRequest: Identifiable, Hashable {
-    let id = UUID()
+    var id = UUID()
     var ref: MediaRef
     var season: Int?
     var episode: Int?
