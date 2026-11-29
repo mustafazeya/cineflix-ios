@@ -47,6 +47,8 @@ struct CatalogEntry: Codable, Hashable, Sendable {
 /// Catalog (optional): {catalogBase or base}/catalog returns {"items":[{tmdbId,type,addedAt}]}.
 struct MediaServer: Sendable {
     let streamBase: String
+    /// Added as typed after the title part: {base}/movie/{id}{suffix}.
+    var streamSuffix = ""
     let catalogBase: String
     let token: String
     let streamType: StreamType
@@ -78,7 +80,7 @@ struct MediaServer: Sendable {
         let base = trimmed(streamBase)
         guard !base.isEmpty else { return nil }
         let path = ref.type == .tv ? "/tv/\(ref.id)/\(season ?? 1)/\(episode ?? 1)" : "/movie/\(ref.id)"
-        return URL(string: base + path).map(withToken)
+        return URL(string: base + path + streamSuffix.trimmingCharacters(in: .whitespaces)).map(withToken)
     }
 
     func resolve(_ ref: MediaRef, season: Int?, episode: Int?) async throws -> Playback {

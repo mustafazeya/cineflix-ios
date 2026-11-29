@@ -873,3 +873,85 @@ extension FeatureTestCase {
         return app.buttons["Close"].exists
     }
 }
+
+/// The servers of an account follow the account: a list made elsewhere shows up here, and what is changed here goes back.
+final class SharedServersUITests: FeatureTestCase {
+    override class var extraArguments: [String] { ["-cf.resetServers", "YES"] }
+
+    @MainActor func testAccountServersArriveAndChangesGoBack() throws {
+        email = "servers-\(Int(Date().timeIntervalSince1970))@example.com"
+        let ids = (Mock.call("POST", Mock.sync + "/_test/account", ["email": email, "profiles": [["name": "Mum"]]]) as? [String: String]) ?? [:]
+        XCTAssertNotNil(ids["Mum"])
+        let list: [[String: Any]] = [
+            ["id": "g1", "name": "Garage", "streamBase": "http://garage.example.com", "catalogBase": "", "token": "t", "streamType": "page"],
+            ["id": "h1", "name": "Home", "streamBase": "http://home.example.com", "catalogBase": "", "token": "", "streamType": "video"]]
+        Mock.call("POST", Mock.sync + "/_test/servers", ["email": email, "list": list, "active": "h1", "updatedAt": Date().timeIntervalSince1970 * 1000])
+
+        app.tabBars.buttons["My Stuff"].tap()
+        let guest = app.buttons["guest-card"]
+        XCTAssertTrue(guest.waitForExistence(timeout: 30))
+        guest.tap()
+        let field = app.textFields["signin-email"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap(); field.typeText(email)
+        let pw = app.secureTextFields["signin-password"]
+        pw.tap(); pw.typeText("correct horse battery")
+        app.buttons["signin-submit"].tap()
+        XCTAssertTrue(app.staticTexts["Who's watching?"].waitForExistence(timeout: 30))
+        choose("Mum")
+        if !eventually(6, { !app.staticTexts["Who's watching?"].exists }) { app.buttons["profile-Mum"].tap() }
+
+        app.tabBars.buttons["My Stuff"].tap()
+        XCTAssertTrue(app.buttons["settings-button"].waitForExistence(timeout: 15))
+        app.buttons["settings-button"].tap()
+        XCTAssertTrue(app.buttons["server-Garage"].waitForExistence(timeout: 20), "the account's servers arrived")
+        XCTAssertTrue(app.buttons["server-Home"].exists)
+        XCTAssertTrue(app.textFields.matching(NSPredicate(format: "value == 'http://home.example.com'")).firstMatch.exists, "the account's active server is the active one here")
+        shot("sv01-arrived")
+
+        app.buttons["server-add"].tap()
+        let address = app.textFields["https://stream.example.com"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        address.tap(); address.typeText("http://new.example.com")
+        let sent = eventually(20) {
+            let s = (Mock.call("GET", Mock.sync + "/_test/servers?email=" + self.email) as? [String: Any])?["servers"] as? [String: Any]
+            let l = (s?["list"] as? [[String: Any]]) ?? []
+            return l.count == 3 && l.last?["streamBase"] as? String == "http://new.example.com" && s?["active"] as? String == l.last?["id"] as? String
+        }
+        XCTAssertTrue(sent, "the new server and the choice were sent to the account")
+    }
+}
+
+/// Several media servers: add one, switch between them, each keeps its own address.
+final class MediaServersUITests: FeatureTestCase {
+    override class var extraArguments: [String] { ["-cf.streamBase", "http://first.example.com", "-cf.resetServers", "YES"] }
+
+    private func openSettings() {
+        app.tabBars.buttons["My Stuff"].tap()
+        let gear = app.buttons["settings-button"]
+        XCTAssertTrue(gear.waitForExistence(timeout: 15))
+        gear.tap()
+    }
+
+    @MainActor func testAddAndSwitchServers() throws {
+        openSettings()
+        let name = app.textFields["server-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["server-My server"].exists, "the existing server became the first entry")
+        XCTAssertEqual(app.textFields["http://first.example.com"].exists || app.textFields.matching(NSPredicate(format: "value == 'http://first.example.com'")).count > 0, true, "its address is shown")
+
+        app.buttons["server-add"].tap()
+        XCTAssertTrue(app.buttons["server-Server 2"].waitForExistence(timeout: 5), "a second server was added and is active")
+        let address = app.textFields["https://stream.example.com"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5), "the new server starts empty")
+        address.tap()
+        address.typeText("http://second.example.com")
+        shot("s01-two-servers")
+
+        app.buttons["server-My server"].tap()
+        XCTAssertTrue(app.textFields.matching(NSPredicate(format: "value == 'http://first.example.com'")).firstMatch.waitForExistence(timeout: 5), "switching brings back the first address")
+        app.buttons["server-Server 2"].tap()
+        XCTAssertTrue(app.textFields.matching(NSPredicate(format: "value == 'http://second.example.com'")).firstMatch.waitForExistence(timeout: 5), "and the second one keeps its own")
+        shot("s02-switched")
+    }
+}

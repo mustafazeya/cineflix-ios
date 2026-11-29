@@ -6,6 +6,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Server priority: the list shows 1, 2, 3 and can be reordered: tap Edit and drag, or swipe right for Up and Down
+- Stream URL suffix per server, added exactly as typed after the title part: `{server}/movie/{id}{suffix}` and `{server}/tv/{id}/{season}/{episode}{suffix}` (for example `?server=2` or `/hindi`). It is part of the server list that syncs with the account
+- Several media servers: Settings lists every server you added, with a name, Stream URL, catalog URL, token and stream type each. Tap one to make it the active server, add more with Add server, swipe to delete. Swipe right to move one up or down: the order is the priority. With a CineFlix account the list, the order and the active server are shared by every device and profile of the account, the newest change wins. An existing single server becomes the first entry
 - Long-press a Continue Watching card to mark the title watched or remove it from the row; single episodes can be marked watched or not
 - Kids profiles with a maximum rating (G, PG, PG-13), a content filter built on US ratings, and an optional 4 to 6 digit PIN; a PIN-protected
   kids profile asks for it before the person switches profile, signs out or opens Settings
@@ -16,6 +19,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Server page streams are found by what they are: video element addresses with no file name, addresses named in the page's own JSON, loads the browser makes for a video element, and playlists under any name. The app presses the page's play button while the page is out of sight, waits up to 45 seconds for a busy page, and shows a note of what the page loaded when nothing playable turned up
 - Player buttons fade out a few seconds after the last touch and come back on a touch, a pause, or the next-episode card; the system player's own close and AirPlay buttons are no longer covered by duplicates
 - Chromecast: a Cast button on Home and in the player; what you play goes to the TV and the phone becomes its remote (seek, play/pause, volume, subtitles, next episode). MEGA files and other links are served to the TV from the phone. AirPlay button in the player for normal video links
+
+### Fixed
+- Switching the active server could be undone by another device when this phone's clock was off: versions of the shared server list now come from the sync server's clock, and an edit made here that is not sent yet always wins
 
 ## [1.0.0] - 2026-11-02
 

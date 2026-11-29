@@ -114,6 +114,9 @@ struct SyncAPI: Sendable {
     struct ProfilesResponse: Decodable { let profiles: [SyncProfile] }
     struct PullResponse: Decodable { let rev: Int; let more: Bool; let changes: [SyncChange] }
     struct PushResponse: Decodable { let rev: Int; let applied: Int; let stale: [String] }
+    /// The media servers of the account: the list in priority order and the active one.
+    struct ServersDoc: Codable, Sendable, Equatable { var list: [ServerProfile]; var active: String; var updatedAt: Double }
+    struct ServersResponse: Decodable { let servers: ServersDoc?; let applied: Bool? }
     struct Lookup: Decodable { let code: String; let deviceName: String; let platform: String }
 
     private func request<T: Decodable>(_ method: String, _ path: String, body: [String: JSONValue]? = nil, auth: Bool = true) async throws -> T {
@@ -183,6 +186,14 @@ struct SyncAPI: Sendable {
             return .object(o)
         }
         return try await request("POST", "/v1/profiles/\(profile)/sync", body: ["changes": .array(items)])
+    }
+
+    // Media servers
+    func servers() async throws -> ServersDoc? { let r: ServersResponse = try await request("GET", "/v1/me/servers"); return r.servers }
+    func putServers(_ doc: ServersDoc) async throws -> ServersResponse {
+        let value = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(doc))
+        guard case .object(let body) = value else { throw SyncError(status: 0, code: nil, message: "Could not send the servers") }
+        return try await request("PUT", "/v1/me/servers", body: body)
     }
 
     // Connecting a TV

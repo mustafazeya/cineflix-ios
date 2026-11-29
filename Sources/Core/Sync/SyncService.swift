@@ -67,6 +67,7 @@ final class SyncService {
         activeProfileID = stored.profileID
         if token != nil, (stored.schema ?? 1) < 3 { stored.rev = [:]; stored.schema = 3; saveStored() }   // one full re-download
         library.onChange = { [weak self] change in self?.note(change) }
+        settings.onServersChanged = { [weak self] in self?.schedulePushServers() }
         if isSignedIn, let id = activeProfileID, activeProfile != nil {
             library.useNamespace(id)
             loadQueue(for: id)
@@ -340,6 +341,45 @@ final class SyncService {
         } catch let e as SyncError {
             if e.status != 401 { lastError = e.status == 0 ? "Offline" : e.message }
         } catch {}
+        await pullServers()
+    }
+
+    // MARK: Media servers (one list per account, shared by every profile and device; the newest edit wins)
+
+    private var pushServersTask: Task<Void, Never>?
+
+    func pullServers() async {
+        guard isSignedIn else { return }
+        do {
+            let remote = try await guarded { try await api().servers() }
+            if settings.serversDirty {
+                await pushServers()
+            } else if let remote, remote.updatedAt > settings.serversUpdatedAt {
+                settings.applyRemoteServers(remote)
+            } else if remote == nil && settings.hasCustomServers {
+                await pushServers()
+            }
+        } catch {}
+    }
+
+    func pushServers() async {
+        guard isSignedIn else { return }
+        let doc = settings.serversDoc()
+        do {
+            let res = try await guarded { try await api().putServers(doc) }
+            if let version = res.servers?.updatedAt { settings.markServersSent(doc, version: version) }
+        } catch {}
+    }
+
+    /// Edits are sent a moment later, so a burst of changes is one request.
+    private func schedulePushServers() {
+        guard isSignedIn else { return }
+        pushServersTask?.cancel()
+        pushServersTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            await self?.pushServers()
+        }
     }
 
     func syncNow() async {

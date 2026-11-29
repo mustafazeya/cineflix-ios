@@ -92,6 +92,10 @@ struct RootView: View {
             _ = await (g, c)
             if !settings.hasTMDB { showSettings = true }
         }
+        // Another device switched the active server: its catalog replaces the old one.
+        .onChange(of: settings.activeServerID) { _, _ in
+            Task { await catalog.refresh(settings, force: true) }
+        }
         .task(id: ContinueCheck(refs: library.continueWatching.map(\.ref), policy: settings.kidsPolicy)) {
             await visibility.refresh(library.continueWatching.map(\.ref), policy: settings.kidsPolicy, tmdb: settings.tmdb)
         }

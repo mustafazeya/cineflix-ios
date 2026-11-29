@@ -123,8 +123,52 @@ struct SettingsView: View {
                 Section { Text(reason).foregroundStyle(Theme.text2) }
             }
             Section {
+                ForEach(Array(settings.servers.enumerated()), id: \.element.id) { index, server in
+                    Button {
+                        settings.selectServer(server.id)
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(index + 1).  \(server.name)").foregroundStyle(.primary)
+                                Text(server.streamBase.isEmpty ? "Not set up" : server.streamBase)
+                                    .font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+                            }
+                            Spacer()
+                            if server.id == settings.activeServerID { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
+                        }
+                    }
+                    .accessibilityIdentifier("server-\(server.name)")
+                    .swipeActions(edge: .trailing) {
+                        if settings.servers.count > 1 {
+                            Button("Delete", role: .destructive) { settings.removeServer(server.id) }
+                        }
+                    }
+                    .swipeActions(edge: .leading) {
+                        Button("Up") { settings.moveServer(server.id, by: -1) }.tint(.blue)
+                        Button("Down") { settings.moveServer(server.id, by: 1) }.tint(.indigo)
+                    }
+                }
+                .onMove { settings.moveServers(from: $0, to: $1) }
+                Button { settings.addServer() } label: { Label("Add server", systemImage: "plus") }
+                    .accessibilityIdentifier("server-add")
+            } header: {
+                HStack {
+                    Text("Media servers")
+                    Spacer()
+                    EditButton().textCase(nil).accessibilityIdentifier("server-reorder")
+                }
+            } footer: {
+                Text("Tap a server to use it. The order is the priority: tap Edit and drag to change it, or swipe right for Up and Down. If the server in use cannot play a title, the next one down the list is tried for that playback. Swipe left to delete. With a CineFlix account the servers and your choice are shared by all your devices.")
+            }
+
+            Section {
+                TextField("Name", text: Binding(get: { settings.activeServerName }, set: { settings.renameActiveServer($0) }))
+                    .accessibilityIdentifier("server-name")
                 TextField("https://stream.example.com", text: $s.streamBase)
                     .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField("Suffix after the title, e.g. ?server=2", text: $s.streamSuffix)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .accessibilityIdentifier("server-suffix")
                 Picker("Returns", selection: $s.streamType) {
                     ForEach(StreamType.allCases) { Text($0.label).tag($0) }
                 }
@@ -132,17 +176,18 @@ struct SettingsView: View {
                     .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField("Access token (optional)", text: $s.serverToken)
             } header: {
-                Text("Your media server")
+                Text("Active server")
             } footer: {
-                Text("Plays {url}/movie/{tmdbId} and {url}/tv/{tmdbId}/{season}/{episode}. The catalog defaults to the Stream URL.")
+                Text("Plays {url}/movie/{tmdbId}{suffix} and {url}/tv/{tmdbId}/{season}/{episode}{suffix}. The suffix is added exactly as typed. The catalog defaults to the Stream URL.")
             }
 
             Section {
                 Toggle("Autoplay next episode", isOn: $s.autoplayNext)
+                Toggle("Preview clips", isOn: $s.previews).accessibilityIdentifier("previews-toggle")
             } header: {
                 Text("Playback")
             } footer: {
-                Text("Near the end of an episode a card offers the next one. With autoplay on it starts after 10 seconds.")
+                Text("Near the end of an episode a card offers the next one. With autoplay on it starts after 10 seconds. Preview clips play a short muted piece of the trailer behind a title on Home and on its page (not in Low Power Mode).")
             }
 
             SyncSettingsSection()

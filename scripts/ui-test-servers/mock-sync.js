@@ -113,6 +113,13 @@ async function route(req, url, body) {
     (body.changes || []).forEach((c) => applyChange(p, c, now));
     return [200, { rev: p.rev }];
   }
+  // The media servers of an account, as the real server keeps them: one document, newest edit wins.
+  if (path === '/_test/servers') {
+    const a = accounts.get(m === 'GET' ? url.searchParams.get('email') : body.email);
+    if (!a) throw new Fail(404, 'not_found', 'no such account');
+    if (m === 'POST') a.servers = { list: body.list, active: body.active, updatedAt: body.updatedAt || Date.now() };
+    return [200, { servers: a.servers || null }];
+  }
   if (path === '/_test/state' && m === 'GET') {
     const acc = accounts.get(url.searchParams.get('email'));
     if (!acc) return [200, { profiles: [] }];
@@ -140,6 +147,13 @@ async function route(req, url, body) {
     const t = (req.headers.authorization || '').replace(/^Bearer /, '');
     sessions.delete(t);
     return [200, { ok: true }];
+  }
+  if (m === 'GET' && path === '/v1/me/servers') return [200, { servers: acc.servers || null }];
+  if (m === 'PUT' && path === '/v1/me/servers') {
+    if (!Array.isArray(body.list)) throw new Fail(400, 'invalid_servers', 'list must be a list of servers');
+    // The server's own clock is the version, as in the real server.
+    acc.servers = { list: body.list, active: body.list.some((s) => s.id === body.active) ? body.active : (body.list[0] || {}).id, updatedAt: Date.now() };
+    return [200, { applied: true, servers: acc.servers }];
   }
   if (m === 'GET' && path === '/v1/profiles') return [200, { profiles: acc.profiles.map(view), max: 5 }];
   if (m === 'POST' && path === '/v1/profiles') {
