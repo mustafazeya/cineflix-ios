@@ -140,6 +140,7 @@ struct DetailView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 300)
             .overlay(Artwork(url: TMDB.image(d.item.backdropPath ?? d.item.posterPath, "w1280")))
+            .overlay(PreviewClip(ref: d.item.ref, key: d.trailerKey, delay: 1.2))
             .clipped()
             .overlay {
                 LinearGradient(stops: [

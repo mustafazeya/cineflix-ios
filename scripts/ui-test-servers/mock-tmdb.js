@@ -113,6 +113,7 @@ function route(req, url) {
     return { page: 1, results: hits };
   }
   if ((m = p.match(/^\/3\/(movie|tv)\/(popular|now_playing|top_rated|upcoming|on_the_air|airing_today)$/))) return page(byType(m[1]).slice().sort((a, b) => b.popularity - a.popularity), m[1]);
+  if ((m = p.match(/^\/3\/(movie|tv)\/(\d+)\/videos$/))) return { results: [{ site: 'YouTube', type: 'Trailer', official: true, key: 'aqz-KE-bpKQ' }] };
   if ((m = p.match(/^\/3\/tv\/(\d+)\/season\/(\d+)$/))) {
     return { episodes: [1, 2, 3, 4].map((n) => ({ episode_number: n, name: 'Episode ' + n + ' title', overview: 'What happens in episode ' + n + '.', still_path: null, air_date: '2020-01-0' + n, runtime: 24 })) };
   }

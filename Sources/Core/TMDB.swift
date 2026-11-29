@@ -182,6 +182,11 @@ private struct RawDetails: Decodable {
     let images: Images?
 }
 
+private struct RawVideoList: Decodable {
+    struct Item: Decodable { let key: String; let site: String?; let type: String?; let official: Bool? }
+    let results: [Item]
+}
+
 private struct RawSeason: Decodable { let episodes: [Episode] }
 private struct RawGenres: Decodable { let genres: [Genre] }
 private struct RawCredits: Decodable { let cast: [RawItem] }
@@ -354,11 +359,6 @@ struct TMDB: Sendable {
         return await limited(playable(p.results, nil))
     }
 
-    func genres(_ type: MediaType) async throws -> [Genre] {
-        let g: RawGenres = try await fetch("/genre/\(type.rawValue)/list", ttl: 86400)
-        return g.genres
-    }
-
     /// A list page without the kids filter, for the local title list (the filter is applied to whatever a search picks from it).
     func rawList(_ type: MediaType, _ kind: String, page: Int) async -> [MediaItem] {
         guard let p: RawPage = try? await fetch("/\(type.rawValue)/\(kind)", ["page": String(page)]) else { return [] }
@@ -393,6 +393,11 @@ struct TMDB: Sendable {
         return scored.prefix(40).map(\.item)
     }
 
+    func genres(_ type: MediaType) async throws -> [Genre] {
+        let g: RawGenres = try await fetch("/genre/\(type.rawValue)/list", ttl: 86400)
+        return g.genres
+    }
+
     // MARK: People
 
     private func people(_ raw: RawPeople) -> [Person] {
@@ -422,6 +427,14 @@ struct TMDB: Sendable {
     func season(_ id: Int, _ number: Int) async throws -> [Episode] {
         let s: RawSeason = try await fetch("/tv/\(id)/season/\(number)")
         return s.episodes
+    }
+
+    /// The YouTube key of a title's trailer (or teaser), for the preview clips. Kept for a day.
+    func trailerKey(_ ref: MediaRef) async -> String? {
+        let lang = String(language.prefix(2))
+        guard let v: RawVideoList = try? await fetch("/\(ref.type.rawValue)/\(ref.id)/videos", ["include_video_language": "\(lang),en,null"], ttl: 86400) else { return nil }
+        let youtube = v.results.filter { $0.site == "YouTube" }
+        return (youtube.first { $0.type == "Trailer" && $0.official == true } ?? youtube.first { $0.type == "Trailer" } ?? youtube.first { $0.type == "Teaser" })?.key
     }
 
     func logo(_ ref: MediaRef) async -> String? {

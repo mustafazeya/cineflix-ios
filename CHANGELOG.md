@@ -6,6 +6,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Preview clips: a short muted piece of the trailer (about 24 seconds) plays behind the Home hero and the title page, like a billboard. It starts a moment after you settle on a title, fades in once it is really playing, fades out at the end, and stops when you swipe to another page, leave the screen or put the app in the background. Nothing plays in Low Power Mode, and there is a Preview clips switch under Settings, Playback
 - Server priority: the list shows 1, 2, 3 and can be reordered: tap Edit and drag, or swipe right for Up and Down
 - Search forgives typos: a swapped, missing, extra or wrong letter ("avangers", "breking bad", "game of thorns") still finds the title. If TMDB's own search finds little, likely corrections of what was typed are searched too, along with a list of popular titles kept on this phone for a week, and everything is ranked by how close the title is
 - Stream URL suffix per server, added exactly as typed after the title part: `{server}/movie/{id}{suffix}` and `{server}/tv/{id}/{season}/{episode}{suffix}` (for example `?server=2` or `/hindi`). It is part of the server list that syncs with the account

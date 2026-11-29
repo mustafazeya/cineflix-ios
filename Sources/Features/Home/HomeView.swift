@@ -154,7 +154,7 @@ struct HeroCarousel: View {
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 0) {
                         ForEach(items, id: \.ref) { item in
-                            HeroPage(item: item, onDetails: { onDetails(item.ref) }).containerRelativeFrame(.horizontal)
+                            HeroPage(item: item, active: item.ref == (page ?? items.first?.ref), onDetails: { onDetails(item.ref) }).containerRelativeFrame(.horizontal)
                         }
                     }
                     .scrollTargetLayout()
@@ -188,6 +188,7 @@ struct HeroCarousel: View {
 
 private struct HeroPage: View {
     let item: MediaItem
+    var active = true
     let onDetails: () -> Void
     @Environment(AppSettings.self) private var settings
     @Environment(Library.self) private var library
@@ -203,6 +204,7 @@ private struct HeroPage: View {
                 // The artwork is wider than the screen. Clipping hides the overflow but it would still catch touches
                 // meant for the buttons on the neighbouring pages, so it must not take part in hit testing.
                 .overlay(Artwork(url: TMDB.image(item.backdropPath, "w1280")).allowsHitTesting(false))
+                .overlay(PreviewClip(ref: item.ref, active: active))
                 .clipped()
                 .overlay {
                     LinearGradient(stops: [

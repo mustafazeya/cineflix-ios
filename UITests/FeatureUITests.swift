@@ -119,6 +119,8 @@ class FeatureTestCase: XCTestCase {
         app = XCUIApplication()
         app.launchArguments += ["-cf.noCast", "YES", "-cf.resetLibrary", "YES", "-cf.syncServer", Mock.sync]
         app.launchArguments += Self.extraArguments
+        // Preview clips load YouTube: only the tests about them want that.
+        if !Self.extraArguments.contains("-cf.previews") { app.launchArguments += ["-cf.previews", "NO"] }
         if Self.usesMockTMDB { app.launchArguments += ["-cf.tmdbBase", Mock.tmdb + "/3", "-cf.tmdbToken", "test"] }
         app.launch()
     }
@@ -970,5 +972,23 @@ final class FuzzySearchUITests: FeatureTestCase {
         field.clearAndType("Midnight")
         XCTAssertTrue(app.buttons["Midnight Heist"].waitForExistence(timeout: 20), "exact text still works")
         XCTAssertFalse(app.buttons["Robo Pals"].exists)
+    }
+}
+
+/// A short muted clip of the trailer plays behind the Home hero. Needs the internet (the clip comes from YouTube).
+final class PreviewClipUITests: FeatureTestCase {
+    override class var extraArguments: [String] { ["-cf.previews", "YES"] }
+
+    @MainActor func testHeroPlaysAMutedClip() throws {
+        XCTAssertTrue(app.buttons["hero-details"].waitForExistence(timeout: 30), "Home is up")
+        shot("pc00-before")
+        let on = app.otherElements["preview-playing"]
+        XCTAssertTrue(on.waitForExistence(timeout: 60), "the clip started behind the hero")
+        shot("pc01-playing")
+        // The details page of a title plays one too.
+        app.buttons["hero-details"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["thumbs-up"].waitForExistence(timeout: 30), "details page")
+        XCTAssertTrue(app.otherElements["preview-playing"].waitForExistence(timeout: 60), "the clip started on the details page")
+        sleep(5)
     }
 }
