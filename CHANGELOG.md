@@ -7,6 +7,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 - Server priority: the list shows 1, 2, 3 and can be reordered: tap Edit and drag, or swipe right for Up and Down
+- Search forgives typos: a swapped, missing, extra or wrong letter ("avangers", "breking bad", "game of thorns") still finds the title. If TMDB's own search finds little, likely corrections of what was typed are searched too, along with a list of popular titles kept on this phone for a week, and everything is ranked by how close the title is
 - Stream URL suffix per server, added exactly as typed after the title part: `{server}/movie/{id}{suffix}` and `{server}/tv/{id}/{season}/{episode}{suffix}` (for example `?server=2` or `/hindi`). It is part of the server list that syncs with the account
 - Several media servers: Settings lists every server you added, with a name, Stream URL, catalog URL, token and stream type each. Tap one to make it the active server, add more with Add server, swipe to delete. Swipe right to move one up or down: the order is the priority. With a CineFlix account the list, the order and the active server are shared by every device and profile of the account, the newest change wins. An existing single server becomes the first entry
 - Long-press a Continue Watching card to mark the title watched or remove it from the row; single episodes can be marked watched or not

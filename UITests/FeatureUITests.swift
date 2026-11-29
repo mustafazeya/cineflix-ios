@@ -955,3 +955,20 @@ final class MediaServersUITests: FeatureTestCase {
         shot("s02-switched")
     }
 }
+
+/// Search forgives slips: a swapped or a missing letter still finds the title (the stand-in TMDB only matches exact text).
+final class FuzzySearchUITests: FeatureTestCase {
+    @MainActor func testMisspeltTitlesAreFound() throws {
+        app.tabBars.buttons["Search"].tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.tap()
+        field.typeText("Robo Plas")
+        XCTAssertTrue(app.buttons["Robo Pals"].waitForExistence(timeout: 20), "swapped letters")
+        field.clearAndType("Gardn Gnomes")
+        XCTAssertTrue(app.buttons["Garden Gnomes"].waitForExistence(timeout: 20), "missing letter")
+        field.clearAndType("Midnight")
+        XCTAssertTrue(app.buttons["Midnight Heist"].waitForExistence(timeout: 20), "exact text still works")
+        XCTAssertFalse(app.buttons["Robo Pals"].exists)
+    }
+}

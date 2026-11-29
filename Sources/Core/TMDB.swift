@@ -349,7 +349,7 @@ struct TMDB: Sendable {
         return ItemPage(items: await limited(playable(p.results, type)), totalPages: p.totalPages ?? 1)
     }
 
-    func search(_ query: String) async throws -> [MediaItem] {
+    private func find(_ query: String) async throws -> [MediaItem] {
         let p: RawPage = try await fetch("/search/multi", ["query": query, "include_adult": "false"], ttl: 300)
         return await limited(playable(p.results, nil))
     }
@@ -357,6 +357,40 @@ struct TMDB: Sendable {
     func genres(_ type: MediaType) async throws -> [Genre] {
         let g: RawGenres = try await fetch("/genre/\(type.rawValue)/list", ttl: 86400)
         return g.genres
+    }
+
+    /// A list page without the kids filter, for the local title list (the filter is applied to whatever a search picks from it).
+    func rawList(_ type: MediaType, _ kind: String, page: Int) async -> [MediaItem] {
+        guard let p: RawPage = try? await fetch("/\(type.rawValue)/\(kind)", ["page": String(page)]) else { return [] }
+        return playable(p.results, type)
+    }
+
+    func search(_ query: String) async throws -> [MediaItem] {
+        let first = try await find(query)
+        let close = first.filter { SmartSearch.similarity(query, $0.title) >= 0.8 }.count
+        // Plenty of close matches: TMDB understood the text, nothing to correct.
+        if first.count >= 5 && close >= 3 { return first }
+
+        // Otherwise also try likely corrections of what was typed, and the popular titles kept on this phone (they catch slips
+        // no correction guesses, such as a missing letter), and rank everything by how close the title is.
+        let corrected = await withTaskGroup(of: [MediaItem].self) { group in
+            for v in SmartSearch.variants(query) { group.addTask { (try? await find(v)) ?? [] } }
+            var lists: [[MediaItem]] = []
+            for await list in group { lists.append(list) }
+            return lists
+        }
+        let pool = await TitlePool.shared.items(self).filter { SmartSearch.similarity(query, $0.title) >= 0.7 }
+        let fromPool = await limited(pool)
+
+        var seen = Set<String>()
+        var scored: [(item: MediaItem, score: Double)] = []
+        for item in first + corrected.flatMap({ $0 }) + fromPool where seen.insert("\(item.type.rawValue):\(item.id)").inserted {
+            let score = SmartSearch.similarity(query, item.title)
+            if score >= 0.6 { scored.append((item, score)) }
+        }
+        if scored.isEmpty { return first }
+        scored.sort { $0.score != $1.score ? $0.score > $1.score : $0.item.popularity > $1.item.popularity }
+        return scored.prefix(40).map(\.item)
     }
 
     // MARK: People

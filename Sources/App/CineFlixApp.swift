@@ -91,6 +91,9 @@ struct RootView: View {
             withAnimation(.easeOut(duration: 0.45)) { splash = false }
             _ = await (g, c)
             if !settings.hasTMDB { showSettings = true }
+            // Once Home has had time to load: fetch the list of popular titles that makes misspelt searches work.
+            try? await Task.sleep(for: .seconds(45))
+            await TitlePool.shared.warm(settings.tmdb)
         }
         // Another device switched the active server: its catalog replaces the old one.
         .onChange(of: settings.activeServerID) { _, _ in
