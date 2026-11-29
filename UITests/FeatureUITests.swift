@@ -1033,15 +1033,18 @@ final class PreviewClipUITests: FeatureTestCase {
     override class var extraArguments: [String] { ["-cf.previews", "YES"] }
 
     @MainActor func testHeroPlaysAMutedClip() throws {
-        XCTAssertTrue(app.buttons["hero-details"].waitForExistence(timeout: 30), "Home is up")
-        shot("pc00-before")
+        XCTAssertTrue(app.buttons["hero-details"].firstMatch.waitForExistence(timeout: 30), "Home is up")
+        let begin = Date()
         let on = app.otherElements["preview-playing"]
         XCTAssertTrue(on.waitForExistence(timeout: 60), "the clip started behind the hero")
+        let hero = Date().timeIntervalSince(begin)
+        print("PV-TIMING hero clip started \(String(format: "%.1f", hero)) s after Home appeared")
         shot("pc01-playing")
         // The details page of a title plays one too.
         app.buttons["hero-details"].firstMatch.tap()
         XCTAssertTrue(app.buttons["thumbs-up"].waitForExistence(timeout: 30), "details page")
+        let opened = Date()
         XCTAssertTrue(app.otherElements["preview-playing"].waitForExistence(timeout: 60), "the clip started on the details page")
-        sleep(5)
+        print("PV-TIMING details clip started \(String(format: "%.1f", Date().timeIntervalSince(opened))) s after the page opened")
     }
 }

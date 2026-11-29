@@ -107,6 +107,8 @@ struct HomeView: View {
         let tmdb = settings.tmdb
         let items = (try? await (tmdb.kids == nil ? tmdb.trending(nil) : tmdb.discover(.movie, [:]).items)) ?? []
         hero = Array(items.filter { $0.backdropPath != nil }.prefix(6))
+        // The trailers of the hero titles are looked up now, so a clip does not wait for that when you reach the page.
+        if settings.previews { for item in hero { Task { _ = await settings.tmdb.trailerKey(item.ref) } } }
     }
 }
 

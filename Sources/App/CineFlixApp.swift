@@ -20,6 +20,8 @@ struct CineFlixApp: App {
         URLCache.shared = URLCache(memoryCapacity: 96 << 20, diskCapacity: 512 << 20)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         CastManager.shared.configure()
+        // Start loading the preview clip player now, so it is ready by the time Home shows.
+        if settings.previews, !ProcessInfo.processInfo.isLowPowerModeEnabled { PreviewPlayer.shared.warm() }
     }
 
     var body: some Scene {
