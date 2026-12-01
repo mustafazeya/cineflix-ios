@@ -49,6 +49,9 @@ struct MediaServer: Sendable {
     let streamBase: String
     /// Added as typed after the title part: {base}/movie/{id}{suffix}.
     var streamSuffix = ""
+    /// Optional patterns with {id}, {season} and {episode} that replace the default title part. A full http(s) address replaces the base too.
+    var moviePath = ""
+    var tvPath = ""
     let catalogBase: String
     let token: String
     let streamType: StreamType
@@ -79,8 +82,19 @@ struct MediaServer: Sendable {
     func streamURL(_ ref: MediaRef, season: Int?, episode: Int?) -> URL? {
         let base = trimmed(streamBase)
         guard !base.isEmpty else { return nil }
-        let path = ref.type == .tv ? "/tv/\(ref.id)/\(season ?? 1)/\(episode ?? 1)" : "/movie/\(ref.id)"
-        return URL(string: base + path + streamSuffix.trimmingCharacters(in: .whitespaces)).map(withToken)
+        let suffix = streamSuffix.trimmingCharacters(in: .whitespaces)
+        let pattern = (ref.type == .tv ? tvPath : moviePath).trimmingCharacters(in: .whitespaces)
+        guard !pattern.isEmpty else {
+            let path = ref.type == .tv ? "/tv/\(ref.id)/\(season ?? 1)/\(episode ?? 1)" : "/movie/\(ref.id)"
+            return URL(string: base + path + suffix).map(withToken)
+        }
+        let filled = pattern
+            .replacingOccurrences(of: "{id}", with: "\(ref.id)")
+            .replacingOccurrences(of: "{season}", with: "\(season ?? 1)")
+            .replacingOccurrences(of: "{episode}", with: "\(episode ?? 1)")
+        let lower = filled.lowercased()
+        let head = lower.hasPrefix("http://") || lower.hasPrefix("https://") ? "" : base + (filled.hasPrefix("/") ? "" : "/")
+        return URL(string: head + filled + suffix).map(withToken)
     }
 
     func resolve(_ ref: MediaRef, season: Int?, episode: Int?) async throws -> Playback {

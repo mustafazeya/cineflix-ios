@@ -9,12 +9,16 @@ struct ServerProfile: Codable, Identifiable, Equatable {
     var streamBase = ""
     /// Added after the title part of the stream address, as typed.
     var streamSuffix = ""
+    /// Optional patterns that replace the default title part. They may use {id}, {season} and {episode}.
+    var moviePath = ""
+    var tvPath = ""
     var catalogBase = ""
     var token = ""
     var streamType: StreamType = .auto
 
-    init(id: String = UUID().uuidString, name: String, streamBase: String = "", streamSuffix: String = "", catalogBase: String = "", token: String = "", streamType: StreamType = .auto) {
+    init(id: String = UUID().uuidString, name: String, streamBase: String = "", streamSuffix: String = "", moviePath: String = "", tvPath: String = "", catalogBase: String = "", token: String = "", streamType: StreamType = .auto) {
         self.id = id; self.name = name; self.streamBase = streamBase; self.streamSuffix = streamSuffix
+        self.moviePath = moviePath; self.tvPath = tvPath
         self.catalogBase = catalogBase; self.token = token; self.streamType = streamType
     }
 
@@ -25,6 +29,8 @@ struct ServerProfile: Codable, Identifiable, Equatable {
         name = try c.decode(String.self, forKey: .name)
         streamBase = try c.decodeIfPresent(String.self, forKey: .streamBase) ?? ""
         streamSuffix = try c.decodeIfPresent(String.self, forKey: .streamSuffix) ?? ""
+        moviePath = try c.decodeIfPresent(String.self, forKey: .moviePath) ?? ""
+        tvPath = try c.decodeIfPresent(String.self, forKey: .tvPath) ?? ""
         catalogBase = try c.decodeIfPresent(String.self, forKey: .catalogBase) ?? ""
         token = try c.decodeIfPresent(String.self, forKey: .token) ?? ""
         streamType = try c.decodeIfPresent(StreamType.self, forKey: .streamType) ?? .auto
@@ -48,6 +54,8 @@ final class AppSettings {
     var region: String { didSet { save("region", region) } }
     var streamBase: String { didSet { save("streamBase", streamBase); storeInActive() } }
     var streamSuffix: String { didSet { save("streamSuffix", streamSuffix); storeInActive() } }
+    var moviePath: String { didSet { save("moviePath", moviePath); storeInActive() } }
+    var tvPath: String { didSet { save("tvPath", tvPath); storeInActive() } }
     var catalogBase: String { didSet { save("catalogBase", catalogBase); storeInActive() } }
     var serverToken: String { didSet { save("serverToken", serverToken); storeInActive() } }
     var streamType: StreamType { didSet { save("streamType", streamType.rawValue); storeInActive() } }
@@ -81,6 +89,8 @@ final class AppSettings {
         region = value("region", "")
         streamBase = value("streamBase", "")
         streamSuffix = value("streamSuffix", "")
+        moviePath = value("moviePath", "")
+        tvPath = value("tvPath", "")
         catalogBase = value("catalogBase", "")
         serverToken = value("serverToken", "")
         streamType = StreamType(rawValue: value("streamType", "auto")) ?? .auto
@@ -106,7 +116,7 @@ final class AppSettings {
             defaults.set(json, forKey: "cf.servers")
             defaults.set(first.id, forKey: "cf.activeServer")
             for key in ["cf.serversAt", "cf.serversDirty"] { defaults.removeObject(forKey: key) }
-            streamBase = first.streamBase; streamSuffix = first.streamSuffix; catalogBase = first.catalogBase; serverToken = first.token; streamType = first.streamType
+            streamBase = first.streamBase; streamSuffix = first.streamSuffix; moviePath = first.moviePath; tvPath = first.tvPath; catalogBase = first.catalogBase; serverToken = first.token; streamType = first.streamType
         }
         let saved = defaults.data(forKey: "cf.servers").flatMap { try? JSONDecoder().decode([ServerProfile].self, from: $0) } ?? []
         serversUpdatedAt = defaults.double(forKey: "cf.serversAt")
@@ -115,7 +125,7 @@ final class AppSettings {
         activeServerID = defaults.string(forKey: "cf.activeServer")
         if servers.isEmpty {
             // The single server of earlier versions becomes the first entry.
-            let first = ServerProfile(id: "main", name: "My server", streamBase: streamBase, streamSuffix: streamSuffix, catalogBase: catalogBase, token: serverToken, streamType: streamType)
+            let first = ServerProfile(id: "main", name: "My server", streamBase: streamBase, streamSuffix: streamSuffix, moviePath: moviePath, tvPath: tvPath, catalogBase: catalogBase, token: serverToken, streamType: streamType)
             servers = [first]
             activeServerID = first.id
         } else if !servers.contains(where: { $0.id == activeServerID }) {
@@ -135,7 +145,7 @@ final class AppSettings {
     private func storeInActive() {
         guard let i = activeIndex else { return }
         var item = servers[i]
-        item.streamBase = streamBase; item.streamSuffix = streamSuffix; item.catalogBase = catalogBase; item.token = serverToken; item.streamType = streamType
+        item.streamBase = streamBase; item.streamSuffix = streamSuffix; item.moviePath = moviePath; item.tvPath = tvPath; item.catalogBase = catalogBase; item.token = serverToken; item.streamType = streamType
         if item != servers[i] { servers[i] = item; serversEdited() }
     }
 
@@ -170,7 +180,7 @@ final class AppSettings {
         servers = doc.list
         let active = doc.list.first { $0.id == doc.active } ?? doc.list[0]
         activeServerID = active.id
-        streamBase = active.streamBase; streamSuffix = active.streamSuffix; catalogBase = active.catalogBase; serverToken = active.token; streamType = active.streamType
+        streamBase = active.streamBase; streamSuffix = active.streamSuffix; moviePath = active.moviePath; tvPath = active.tvPath; catalogBase = active.catalogBase; serverToken = active.token; streamType = active.streamType
         serversUpdatedAt = doc.updatedAt
         defaults.set(doc.updatedAt, forKey: "cf.serversAt")
         serversDirty = false
@@ -192,7 +202,7 @@ final class AppSettings {
 
     /// A client for one saved server (used to fall back to it).
     func mediaServer(_ p: ServerProfile) -> MediaServer {
-        MediaServer(streamBase: p.streamBase, streamSuffix: p.streamSuffix, catalogBase: p.catalogBase, token: p.token, streamType: p.streamType)
+        MediaServer(streamBase: p.streamBase, streamSuffix: p.streamSuffix, moviePath: p.moviePath, tvPath: p.tvPath, catalogBase: p.catalogBase, token: p.token, streamType: p.streamType)
     }
 
     /// The first saved server, in priority order, that is set up and has not been tried yet.
@@ -203,7 +213,7 @@ final class AppSettings {
     func selectServer(_ id: String) {
         guard id != activeServerID, let item = servers.first(where: { $0.id == id }) else { return }
         activeServerID = id
-        streamBase = item.streamBase; streamSuffix = item.streamSuffix; catalogBase = item.catalogBase; serverToken = item.token; streamType = item.streamType
+        streamBase = item.streamBase; streamSuffix = item.streamSuffix; moviePath = item.moviePath; tvPath = item.tvPath; catalogBase = item.catalogBase; serverToken = item.token; streamType = item.streamType
         serversEdited()
     }
 
@@ -231,7 +241,7 @@ final class AppSettings {
     private func save(_ key: String, _ value: String) { defaults.set(value, forKey: "cf." + key) }
 
     var tmdb: TMDB { TMDB(token: tmdbToken.trimmingCharacters(in: .whitespacesAndNewlines), language: language, region: region, kids: kidsPolicy) }
-    var server: MediaServer { MediaServer(streamBase: streamBase, streamSuffix: streamSuffix, catalogBase: catalogBase, token: serverToken, streamType: streamType) }
+    var server: MediaServer { MediaServer(streamBase: streamBase, streamSuffix: streamSuffix, moviePath: moviePath, tvPath: tvPath, catalogBase: catalogBase, token: serverToken, streamType: streamType) }
     var hasTMDB: Bool { !tmdbToken.trimmingCharacters(in: .whitespaces).isEmpty }
     var hasSubDL: Bool { !subdlKey.trimmingCharacters(in: .whitespaces).isEmpty }
 }

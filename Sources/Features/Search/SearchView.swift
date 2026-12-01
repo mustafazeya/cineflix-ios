@@ -169,6 +169,12 @@ struct SettingsView: View {
                 TextField("Suffix after the title, e.g. ?server=2", text: $s.streamSuffix)
                     .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .accessibilityIdentifier("server-suffix")
+                TextField("/movie/{id}", text: $s.moviePath)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .accessibilityIdentifier("server-movie-path")
+                TextField("/tv/{id}/{season}/{episode}", text: $s.tvPath)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .accessibilityIdentifier("server-tv-path")
                 Picker("Returns", selection: $s.streamType) {
                     ForEach(StreamType.allCases) { Text($0.label).tag($0) }
                 }
@@ -178,7 +184,7 @@ struct SettingsView: View {
             } header: {
                 Text("Active server")
             } footer: {
-                Text("Plays {url}/movie/{tmdbId}{suffix} and {url}/tv/{tmdbId}/{season}/{episode}{suffix}. The suffix is added exactly as typed. The catalog defaults to the Stream URL.")
+                Text("Plays {url}/movie/{tmdbId}{suffix} and {url}/tv/{tmdbId}/{season}/{episode}{suffix}. The suffix is added exactly as typed. The two path fields are optional: leave them empty for the default, or type your own with {id}, {season} and {episode}, for example /embed/tv/{id}/{season}/{episode}. A path that starts with http:// or https:// is used as the whole address instead of the Stream URL. The catalog defaults to the Stream URL.")
             }
 
             Section {

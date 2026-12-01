@@ -19,6 +19,18 @@ The full specification, with request and response examples and a zero-dependency
 - A catalog server can also offer `GET /streams/movie/{id}` and `/streams/tv/{id}/{season}/{episode}` with several sources and subtitles.
 - Use your server's network address, not `localhost`, because `localhost` on the phone means the phone.
 
+## Custom paths per server
+
+By default the app adds `/movie/{id}` and `/tv/{id}/{season}/{episode}` to the Stream URL. In Settings, under Active server, a server can
+instead have its own **movie path** and **TV path**. Both are optional and may use `{id}`, `{season}` and `{episode}`:
+
+- Empty: the default path above.
+- Starts with `/` (or any text that is not an address): added to the Stream URL, for example `/embed/tv/{id}/{season}/{episode}`.
+- Starts with `http://` or `https://`: used as the whole address instead of the Stream URL, for example
+  `https://x.example/player?tmdb={id}&s={season}&e={episode}`. The access token is only added for your own Stream and Catalog servers.
+
+The suffix field is still added at the end, as typed. The paths are saved with the server and sync with the account as `moviePath` and `tvPath`.
+
 ## Player pages
 
 If the stream URL returns an HTML page, the app opens it in an in-app web view with its own player. CineFlix reads the page's `<video>`
