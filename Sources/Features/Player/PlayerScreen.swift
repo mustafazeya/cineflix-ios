@@ -117,7 +117,7 @@ struct PlayerScreen: View {
                     .id(request.id)
             case .page(let url):
                 ZStack {
-                    WebPlayerView(url: url, cues: subtitles.cues, offset: subtitles.offset, resume: request.resume, control: pageControl,
+                    WebPlayerView(url: url, inFrame: settings.showsInFrame(url), cues: subtitles.cues, offset: subtitles.offset, resume: request.resume, control: pageControl,
                                   onProgress: { [id = request.id] p, d in progressed(p, d, for: id) },
                                   onClock: { pageClock(position: $0, paused: $1, weight: $2) }, onEnd: { [id = request.id] in ended(for: id) }, onClose: { dismiss() },
                                   onStream: { [id = request.id] found in
@@ -1202,6 +1202,8 @@ private func makeWebView(handler: WKScriptMessageHandler, clock: Bool = false, s
 /// Your server's player page. With tools/makeflix-page-bridge.js it reports progress and the end of playback.
 struct WebPlayerView: UIViewRepresentable {
     let url: URL
+    /// The server is set to "Embed page, shown inside a frame": the page is not opened on its own.
+    var inFrame = false
     let cues: [SubtitleCue]
     let offset: Double
     let resume: Double
@@ -1225,7 +1227,12 @@ struct WebPlayerView: UIViewRepresentable {
         control.mute = { [weak web, weak coordinator] on in if let web { coordinator?.setMuted(on, web: web) } }
         control.seek = { [weak web, weak coordinator] seconds in if let web { coordinator?.seek(seconds, web: web) } }
         web.navigationDelegate = context.coordinator
-        web.load(URLRequest(url: url))
+        if inFrame { coordinator.showInFrame(web) } else { web.load(URLRequest(url: url)) }
+        for delay in [1.5, 4.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak web, weak coordinator] in
+                if let web { coordinator?.checkNeedsFrame(web) }
+            }
+        }
         return web
     }
 
@@ -1345,7 +1352,37 @@ struct WebPlayerView: UIViewRepresentable {
             }
         }
 
+        /// The page was opened on its own and has been put in a frame instead (see `showInFrame`).
+        private var framed = false
+
+        /// Some embed pages only run inside a frame and answer "404 Not Found" when opened on their own, as a phone does here.
+        /// Such a page is shown again inside a frame, the way a website would embed it (the TV always does so).
+        func showInFrame(_ web: WKWebView) {
+            framed = true
+            let address = parent.url.absoluteString
+                .replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
+            let html = """
+            <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>html,body{margin:0;height:100%;background:#000}iframe{position:fixed;left:0;top:0;width:100%;height:100%;border:0}</style></head>
+            <body><iframe src="\(address)" allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *" allowfullscreen></iframe></body></html>
+            """
+            web.loadHTMLString(html, baseURL: URL(string: "https://www.zeyamustafa.online/"))
+        }
+
+        /// Looks at the page a moment after it loads. The check also runs on a timer because such a page stops its own loading,
+        /// and then the load-finished callback may never come.
+        func checkNeedsFrame(_ web: WKWebView) {
+            guard !framed, web.url?.host == parent.url.host else { return }
+            let check = "(document.body ? document.body.innerText.trim() : '').slice(0, 300)"
+            web.evaluateJavaScript(check) { [weak self, weak web] text, _ in
+                guard let self, let web, !self.framed, let text = text as? String, !text.isEmpty, text.count < 200,
+                      text.range(of: "404|not found", options: [.regularExpression, .caseInsensitive]) != nil else { return }
+                self.showInFrame(web)
+            }
+        }
+
         func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
+            checkNeedsFrame(web)
             guard parent.resume > 5 else { return }
             // Seek the page's main <video> to the saved position once it has metadata.
             let js = """

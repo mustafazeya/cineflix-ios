@@ -284,3 +284,15 @@ final class CatalogState {
         Array(item.genreIDs.compactMap { genreNames[$0] }.prefix(max))
     }
 }
+
+
+extension AppSettings {
+    /// Pages from these hosts belong to servers set to "Embed page, shown inside a frame": they are put in a frame instead of opened on their own.
+    func showsInFrame(_ url: URL) -> Bool {
+        guard let host = url.host()?.lowercased() else { return false }
+        return servers.contains { server in
+            guard server.streamType == .frame else { return false }
+            return [server.streamBase, server.moviePath, server.tvPath].contains { URL(string: $0.trimmingCharacters(in: .whitespaces))?.host()?.lowercased() == host }
+        }
+    }
+}

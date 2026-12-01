@@ -1,13 +1,14 @@
 import Foundation
 
 enum StreamType: String, CaseIterable, Codable, Sendable, Identifiable {
-    case auto, page, video
+    case auto, page, frame, video
 
     var id: String { rawValue }
     var label: String {
         switch self {
         case .auto: "Detect automatically"
         case .page: "Web page with its own player"
+        case .frame: "Embed page, shown inside a frame (iframe)"
         case .video: "Video file / HLS stream"
         }
     }
@@ -100,7 +101,7 @@ struct MediaServer: Sendable {
     func resolve(_ ref: MediaRef, season: Int?, episode: Int?) async throws -> Playback {
         guard let url = streamURL(ref, season: season, episode: episode) else { throw ServerError.notConfigured }
         switch streamType {
-        case .page: return .page(url)
+        case .page, .frame: return .page(url)
         case .video: return .video(url)
         case .auto: return try await probe(url)
         }

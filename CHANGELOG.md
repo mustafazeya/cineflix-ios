@@ -6,6 +6,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- A server can be set to "Embed page, shown inside a frame (iframe)", for embeds that only run inside an iframe
 - Preview clips: a short muted piece of the trailer (about 24 seconds), played by one YouTube player that is loaded in the background when the app starts, so a clip starts about a second after you settle on a title (the first one after opening the app takes a few seconds while the player loads), with YouTube's own pause symbol and controls hidden, plays behind the Home hero and the title page, like a billboard. It starts a moment after you settle on a title, fades in once it is really playing, fades out at the end, and stops when you swipe to another page, leave the screen or put the app in the background. Nothing plays in Low Power Mode, and there is a Preview clips switch under Settings, Playback
 - Skip Intro and Skip Recap: a button while the video is inside a known intro or recap (TheIntroDB timestamps for TMDB titles), in the system player and in player pages
 - Server fallback: when the server in use cannot play a title (the check fails, the title is not there, or the system player reports an error), the next server in the priority order is tried and the player says "Switched to Garage". The server chosen in Settings stays
@@ -26,6 +27,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Chromecast: a Cast button on Home and in the player; what you play goes to the TV and the phone becomes its remote (seek, play/pause, volume, subtitles, next episode). MEGA files and other links are served to the TV from the phone. AirPlay button in the player for normal video links
 
 ### Fixed
+- Embed pages that only run inside a frame (they answer "404 Not Found" when opened on their own, such as vidbolt.pro) are now shown inside a frame when that is detected
 - "Stream server error (403)" when switching to a server that refuses the app's own pre-check (servers that guard against hot-linking): such a server is now opened as a web page, where it answers itself. A new server starts with the stream type of the one in use
 - Switching the active server could be undone by another device when this phone's clock was off: versions of the shared server list now come from the sync server's clock, and an edit made here that is not sent yet always wins
 

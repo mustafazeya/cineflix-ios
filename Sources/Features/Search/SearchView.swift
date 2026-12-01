@@ -184,7 +184,7 @@ struct SettingsView: View {
             } header: {
                 Text("Active server")
             } footer: {
-                Text("Plays {url}/movie/{tmdbId}{suffix} and {url}/tv/{tmdbId}/{season}/{episode}{suffix}. The suffix is added exactly as typed. The two path fields are optional: leave them empty for the default, or type your own with {id}, {season} and {episode}, for example /embed/tv/{id}/{season}/{episode}. A path that starts with http:// or https:// is used as the whole address instead of the Stream URL. The catalog defaults to the Stream URL.")
+                Text("Plays {url}/movie/{tmdbId}{suffix} and {url}/tv/{tmdbId}/{season}/{episode}{suffix}. The suffix is added exactly as typed. The two path fields are optional: leave them empty for the default, or type your own with {id}, {season} and {episode}, for example /embed/tv/{id}/{season}/{episode}. A path that starts with http:// or https:// is used as the whole address instead of the Stream URL. Choose \"Embed page, shown inside a frame\" for an embed that must run inside an iframe (it answers 404 when opened on its own). The catalog defaults to the Stream URL.")
             }
 
             Section {
