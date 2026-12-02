@@ -5,6 +5,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- A server page whose video sits in a frame of another site now continues at the position saved on another device (Continue Watching synced from the TV). The seek used to look only at the page itself, so such a page started from the beginning
+- Subtitles come on by themselves whenever a movie or episode opens (the best file is picked with the sheet closed). Turn off in the sheet ends it for that movie or series. Before, it only happened for a series whose subtitles had been picked after the last update
+
 ### Changed
 - Subtitle sheet simplified. With subtitles off it picks the best file by itself (the first of the first 4 results whose length fits the video, else the first readable one). With subtitles on it shows the file in use, the delay buttons, Turn off and the other files. Best match, Sync to this line, Fix drift, the stretch buttons and the explanatory lines are gone. Changing the language picks the best file in that language
 

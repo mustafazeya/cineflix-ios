@@ -538,24 +538,27 @@ enum SubtitleStore {
              SavedSubtitle(name: c.name, lang: c.lang, text: c.text, offset: c.offset, at: Date(), scale: c.scale, manual: c.manual))
     }
 
-    // A series whose subtitles were switched on keeps them on for its other episodes, until they are turned off for it.
+    // Subtitles come on by themselves for every movie and series, until they are turned off for that title.
     private static let showsKey = "cf.subs.shows"
 
     private static func showKey(_ request: PlaybackRequest) -> String? {
-        request.ref.type == .tv && !request.isCustom ? request.ref.key : nil
+        request.isCustom ? nil : request.ref.key
     }
 
+    /// On by default for every movie and series. Turning subtitles off for a title records it as negative (for a series, all its episodes).
     static func wanted(_ request: PlaybackRequest) -> Bool {
         guard let k = showKey(request) else { return false }
-        return ((UserDefaults.standard.dictionary(forKey: showsKey) as? [String: Double]) ?? [:])[k] != nil
+        guard let at = ((UserDefaults.standard.dictionary(forKey: showsKey) as? [String: Double]) ?? [:])[k] else { return true }
+        return at > 0
     }
 
     static func setWanted(_ request: PlaybackRequest, _ on: Bool) {
         guard let k = showKey(request) else { return }
         var all = (UserDefaults.standard.dictionary(forKey: showsKey) as? [String: Double]) ?? [:]
-        if on { all[k] = Date().timeIntervalSince1970 } else { all[k] = nil }
-        // Keep only the 30 most recent.
-        for old in all.keys.sorted(by: { all[$0]! > all[$1]! }).dropFirst(30) { all[old] = nil }
+        let now = Date().timeIntervalSince1970
+        all[k] = on ? now : -now
+        // Keep only the 200 most recent (the sign says on or off, the size when).
+        for old in all.keys.sorted(by: { abs(all[$0]!) > abs(all[$1]!) }).dropFirst(200) { all[old] = nil }
         UserDefaults.standard.set(all, forKey: showsKey)
     }
 

@@ -1190,9 +1190,21 @@ private let clockScript = """
     rev = r; cues = list || [];
     document.querySelectorAll('video').forEach(apply);
   };
+  // Continues where the viewer stopped (also on another device): once the page's real video (not a short ad) has its length, it is moved to
+  // the saved position, once.
+  var resumed = false;
+  function resumeSeek() {
+    if (resumed || !(window.__cfResumeAt > 5)) return;
+    var best = null;
+    document.querySelectorAll('video').forEach(function (v) { if (v.readyState > 0 && isFinite(v.duration) && v.duration > window.__cfResumeAt + 30 && (!best || v.duration > best.duration)) best = v; });
+    if (!best) return;
+    resumed = true;
+    try { best.currentTime = Math.min(window.__cfResumeAt, best.duration - 10); } catch (e) {}
+  }
   setInterval(function () {
     applyMute();
     nudge();
+    resumeSeek();
     autoPlay();
     var p = pick();
     if (!p || !isFinite(p.v.currentTime)) {
@@ -1211,7 +1223,7 @@ private let clockScript = """
 })();
 """
 
-private func makeWebView(handler: WKScriptMessageHandler, clock: Bool = false, streams: Bool = false, blockAds: Bool = false) -> WKWebView {
+private func makeWebView(handler: WKScriptMessageHandler, clock: Bool = false, streams: Bool = false, blockAds: Bool = false, resume: Double = 0) -> WKWebView {
     let config = WKWebViewConfiguration()
     config.allowsInlineMediaPlayback = true
     config.mediaTypesRequiringUserActionForPlayback = []
@@ -1219,6 +1231,8 @@ private func makeWebView(handler: WKScriptMessageHandler, clock: Bool = false, s
     config.userContentController.addUserScript(WKUserScript(source: parentShim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     config.userContentController.add(WeakHandler(handler), name: "cineflix")
     if clock {
+        // Where to continue, known by every frame of the page (the video is often in a frame of another site).
+        config.userContentController.addUserScript(WKUserScript(source: "window.__cfResumeAt = \(resume > 5 ? resume : 0);", injectionTime: .atDocumentStart, forMainFrameOnly: false))
         config.userContentController.addUserScript(WKUserScript(source: clockScript, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
         config.userContentController.add(WeakHandler(handler), name: "cineflixClock")
     }
@@ -1259,7 +1273,7 @@ struct WebPlayerView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> WKWebView {
-        let web = makeWebView(handler: context.coordinator, clock: true, streams: true, blockAds: true)
+        let web = makeWebView(handler: context.coordinator, clock: true, streams: true, blockAds: true, resume: resume)
         if let onTouch { web.addGestureRecognizer(TouchWatcher(onTouch)) }
         control.web = web
         let coordinator = context.coordinator

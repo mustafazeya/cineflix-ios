@@ -18,14 +18,14 @@ With subtitles on, the sheet shows the file in use, **Delay** buttons (-5, -0.5,
 choose from. Changing the language picks the best file in that language straight away. Results are sorted by your language order, then
 regular before hearing-impaired.
 
-## Subtitles on the next episode
+## Subtitles come on by themselves
 
-A series whose subtitles were switched on keeps them on for its other episodes. The flag is kept per series on the device (the 30
-most recent series) and is cleared by **Turn off** in the sheet. When an episode opens with no saved choice of its own, CineFlix picks
-the best file by itself, as if subtitles were turned on in the sheet, with the sheet closed: it waits until the video's length is
-known (3 seconds at the earliest, 15 at the latest), polls every second and gives up after a minute. It does nothing when subtitles
-are already on (a saved choice, or one picked by hand) and replaces nothing that appears while it works. The aligner above then sets
-the file's delay and speed like for any other file. Delay changes by hand are still respected.
+For every movie and series (not My Videos or MEGA files), subtitles are switched on when the video opens, with no tap. A title with its own saved
+choice gets that choice back. Otherwise CineFlix picks the best file by itself, as if subtitles were turned on in the sheet, with the sheet
+closed: it waits until the video's length is known (3 seconds at the earliest, 15 at the latest), polls every second and gives up after a minute.
+**Turn off** in the sheet ends this for that movie, or for that whole series (the choice is kept on the device). It does nothing when
+subtitles are already on (a saved choice, or one picked by hand) and replaces nothing that appears while it works. It needs the SubDL key.
+The aligner above then sets the file's delay and speed like for any other file. Delay changes by hand are still respected.
 
 ## Pages that wait for a tap
 
