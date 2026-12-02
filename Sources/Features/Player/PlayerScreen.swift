@@ -1227,7 +1227,12 @@ struct WebPlayerView: UIViewRepresentable {
         func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) { committed = true }
 
         func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
-            if committed, action.targetFrame?.isMainFrame == true, let target = action.request.url, target.scheme?.hasPrefix("http") == true,
+            // The embed itself (the frame that holds the server's page) is never sent to another site: that is how a page puts an ad over
+            // its player. Frames inside the embed are left alone, players often use them.
+            if let frame = action.targetFrame, !frame.isMainFrame, let target = action.request.url, target.scheme?.hasPrefix("http") == true,
+               let now = frame.request.url, !AdBlock.leavesSite(now, from: parent.url), AdBlock.leavesSite(target, from: parent.url) {
+                decisionHandler(.cancel)
+            } else if committed, action.targetFrame?.isMainFrame == true, let target = action.request.url, target.scheme?.hasPrefix("http") == true,
                AdBlock.leavesSite(target, from: parent.url), target.host() != web.url?.host() {
                 decisionHandler(.cancel)
             } else if action.targetFrame == nil {

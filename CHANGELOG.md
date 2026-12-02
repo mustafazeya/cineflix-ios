@@ -31,6 +31,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Chromecast: a Cast button on Home and in the player; what you play goes to the TV and the phone becomes its remote (seek, play/pause, volume, subtitles, next episode). MEGA files and other links are served to the TV from the phone. AirPlay button in the player for normal video links
 
 ### Fixed
+- A server's embed page can no longer be sent to another site by the page itself. vidbolt.pro did this for pages it does not recognise (it moved its frame through ad sites to a full-screen ad), which hid the player and looked like the server being skipped. Frames inside the embed are left alone
 - A server set to "Embed page, shown inside a frame" keeps the page's own player and controls (servers, episodes, quality, subtitles): the app's player no longer takes over, and the page is shown at once
 - Embed pages that only run inside a frame (they answer "404 Not Found" when opened on their own, such as vidbolt.pro) are now shown inside a frame when that is detected
 - "Stream server error (403)" when switching to a server that refuses the app's own pre-check (servers that guard against hot-linking): such a server is now opened as a web page, where it answers itself. A new server starts with the stream type of the one in use
