@@ -98,16 +98,9 @@ Files differ: another cut, another frame rate, or the wrong file from a pack. Ci
 (checked only for videos of 10 minutes or more, and only once the length is known).
 
 - **Small excess is left alone**: a file that ends up to 1.5% (plus 3 seconds) after the video's end is a different cut or has credits, not a frame-rate change, so it is not touched.
-- **Stretch**: a file that outlasts the video by more than that is scaled by 0.999, 0.96 or 0.95904 (the first whose end lands within 3 seconds after the video's end and not under 95% of its length). The sheet shows "Timing stretched to fit the video
-  length" and an **Undo stretch** / **Stretch to fit** button. The scale is remembered with the title.
-- **Too long** (no scale fits) or **too short** (ends before 45% of a video of 20 minutes or more): the file is still applied when you pick it, with a note to try another.
-- **Best match** (top of the list): tries the first 4 results in order, applies the first that is fine or can be stretched, and stops. If none of the 4 fit,
-  nothing is applied. It never downloads more than 4 files per tap, to spare the SubDL daily limit. With an unknown video length it applies the first file that loads.
-- **Sync to this line**: at the moment a line is spoken, tap it. The delay is set so the nearest line within 10 seconds starts here.
-- **Fix drift**: some releases are cut differently, so one delay cannot fit the whole episode. Set the delay (the delay buttons or Sync to this line) near the
-  start, play on, set it again near the end (at least 5 minutes later, with the delay differing by at least 0.3 s), then tap **Fix drift**. CineFlix computes one
-  stretch and delay that fit both points, remembers them, and **Undo stretch** goes back to no stretch. Two points are kept, an earlier and a later one: adjusting again within 2 minutes of a point refines that point; changing
-  the stretch or loading another file starts over.
+- **Stretch**: a file that outlasts the video by more than that is scaled by 0.999, 0.96 or 0.95904 (the first whose end lands within 3 seconds after the video's end and not under 95% of its length). The scale is remembered with the title. The sheet has no stretch buttons: the choice is automatic.
+- **Too long** (no scale fits) or **too short** (ends before 45% of a video of 20 minutes or more): the file does not count as fitting.
+- **Picking the file**: turning subtitles on (or opening the next episode of a series that has them on) tries the first 4 results in order (never more, to spare the SubDL daily limit). When the video's sound can be read, each file is scored against it and the best fit is used with its own delay and speed; otherwise the first file whose length fits is used, else the first that loads. The other files stay in the sheet to choose from.
 - For episodes with no result made for that exact episode, a second search by the show's name is added to the list.
 
 The rules are in `Sources/Core/SubtitleSync.swift` and are the same in the TV app.
