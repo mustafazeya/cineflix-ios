@@ -54,6 +54,28 @@ targets:
         SubDLKey: $(SUBDL_KEY)
         SyncServer: $(SYNC_SERVER)
         SyncSignupCode: $(SYNC_SIGNUP_CODE)
+  CineFlixTests:
+    type: bundle.unit-test
+    platform: iOS
+    # Logic tests of the pure alignment and media reading code: its files are compiled into the test bundle, no app host is needed.
+    sources:
+      - Tests
+      - Sources/Core/AutoSync/SubtitleAlign.swift
+      - Sources/Core/AutoSync/SpeechListener.swift
+      - Sources/Core/AutoSync/AudioWindows.swift
+      - Sources/Core/AutoSync/AudioDecode.swift
+      - Sources/Core/AutoSync/ContainerAudio.swift
+      - Sources/Core/AutoSync/MatroskaAudio.swift
+      - Sources/Core/AutoSync/TransportStreamAudio.swift
+      - Sources/Core/AutoSync/FLVAndAVIAudio.swift
+      - Sources/Core/AutoSync/RangeAssetLoader.swift
+      - Sources/Core/AutoSync/MP4Layout.swift
+      - Sources/Features/Player/PageAutoPlay.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CF_BUNDLE_ID).tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
   CineFlixUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -70,6 +92,7 @@ schemes:
     build:
       targets:
         CineFlix: all
+        CineFlixTests: [test]
         CineFlixUITests: [test]
     test:
-      targets: [CineFlixUITests]
+      targets: [CineFlixTests, CineFlixUITests]

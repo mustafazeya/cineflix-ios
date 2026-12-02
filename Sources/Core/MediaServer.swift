@@ -115,6 +115,16 @@ struct MediaServer: Sendable {
         return try await probe(url, authorized: url != link)
     }
 
+    private static func answersAsFrame(_ url: URL) async -> Bool {
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.setValue("iframe", forHTTPHeaderField: "Sec-Fetch-Dest")
+        req.setValue("navigate", forHTTPHeaderField: "Sec-Fetch-Mode")
+        req.setValue("cross-site", forHTTPHeaderField: "Sec-Fetch-Site")
+        guard let (bytes, resp) = try? await URLSession.shared.bytes(for: req), let http = resp as? HTTPURLResponse else { return false }
+        bytes.task.cancel()
+        return (200..<300).contains(http.statusCode) && (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased().contains("html")
+    }
+
     /// Reads only the response headers (and a few bytes if needed) to tell a video from a web page.
     private func probe(_ url: URL, authorized: Bool = true) async throws -> Playback {
         var req = URLRequest(url: url, timeoutInterval: 10)
@@ -129,7 +139,13 @@ struct MediaServer: Sendable {
         }
         defer { bytes.task.cancel() }
         guard let http = resp as? HTTPURLResponse else { return .video(url) }
-        if http.statusCode == 404 { throw ServerError.notAvailable }
+        if http.statusCode == 404 {
+            // Some embeds only answer a request that says it is for a frame, and a plain one gets 404. Ask once more the way a frame would:
+            // a page then means the title is there and must be shown in a frame; a second 404 means it really is not on this server.
+            guard authorized, await Self.answersAsFrame(url) else { throw ServerError.notAvailable }
+            EmbedHosts.add(url)
+            return .page(url)
+        }
         // The check comes from the app itself, which servers that guard against hot-linking refuse. The player page loads fine, so open it as a page.
         if http.statusCode == 403 { return .page(url) }
         guard (200..<400).contains(http.statusCode) else { throw ServerError.http(http.statusCode) }
@@ -164,5 +180,24 @@ struct MediaServer: Sendable {
         let dec = JSONDecoder()
         let items = (try? dec.decode(Wrapped.self, from: data).items) ?? (try? dec.decode([CatalogEntry].self, from: data))
         return items.map { $0.sorted { ($0.addedAt ?? "") > ($1.addedAt ?? "") } }
+    }
+}
+
+
+/// Hosts found to need a frame (their page answers 404 when opened on its own). Their pages are shown inside a frame, like a server set to
+/// "Embed page, shown inside a frame".
+enum EmbedHosts {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var hosts = Set<String>()
+
+    static func add(_ url: URL) {
+        guard let host = url.host()?.lowercased() else { return }
+        lock.lock(); hosts.insert(host); lock.unlock()
+    }
+
+    static func contains(_ url: URL) -> Bool {
+        guard let host = url.host()?.lowercased() else { return false }
+        lock.lock(); defer { lock.unlock() }
+        return hosts.contains(host)
     }
 }

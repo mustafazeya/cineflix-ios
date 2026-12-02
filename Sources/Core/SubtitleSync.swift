@@ -14,10 +14,11 @@ enum SubtitleSync {
 
     static func verdict(_ cues: [SubtitleCue], duration: Double) -> Verdict {
         guard duration >= 600, let last = cues.map(\.end).max() else { return .ok }
-        if last <= duration * 1.003 + 3 {
+        // A small excess is another cut or credits, not a frame-rate change, so it is left alone.
+        if last <= duration * 1.015 + 3 {
             return duration >= 1200 && last < 0.45 * duration ? .tooShort : .ok
         }
-        for k in scales where last * k <= duration + 3 && last * k >= 0.8 * duration {
+        for k in scales where last * k <= duration + 3 && last * k >= 0.95 * duration {
             return .stretch(k)
         }
         return .tooLong(excess: last - duration)
@@ -36,5 +37,15 @@ enum SubtitleSync {
         }
         guard let best else { return nil }
         return ((best.start - position) * 10).rounded() / 10
+    }
+
+    /// Two sync points (video position `t`, delay `o` that fits there) give a stretch and delay that fit both.
+    /// Nil when the points are under 5 minutes apart, the delays differ by under 0.3 s, or the drift is over 10%.
+    static func driftFix(t1: Double, o1: Double, t2: Double, o2: Double, scale: Double) -> (scale: Double, offset: Double)? {
+        guard t2 - t1 >= 300, abs(o2 - o1) >= 0.3 else { return nil }
+        let m = (o2 - o1) / (t2 - t1)
+        guard abs(m) <= 0.1 else { return nil }
+        let offset = (o1 - m * t1) / (1 + m)
+        return (scale / (1 + m), (offset * 10).rounded() / 10)
     }
 }

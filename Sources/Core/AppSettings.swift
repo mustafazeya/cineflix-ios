@@ -290,6 +290,7 @@ extension AppSettings {
     /// Pages from these hosts belong to servers set to "Embed page, shown inside a frame": they are put in a frame instead of opened on their own.
     func showsInFrame(_ url: URL) -> Bool {
         guard let host = url.host()?.lowercased() else { return false }
+        if EmbedHosts.contains(url) { return true }
         return servers.contains { server in
             guard server.streamType == .frame else { return false }
             return [server.streamBase, server.moviePath, server.tvPath].contains { URL(string: $0.trimmingCharacters(in: .whitespaces))?.host()?.lowercased() == host }

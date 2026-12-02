@@ -138,13 +138,24 @@ struct SubDL: Sendable {
         ]
         let bases = entries.map { e -> String in
             let base = e.name.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? e.name
-            return base.replacingOccurrences(of: #"\.(srt|vtt)$"#, with: "", options: [.regularExpression, .caseInsensitive])
+            return base.replacingOccurrences(of: #"(\.(srt|vtt|ass|ssa))+$"#, with: "", options: [.regularExpression, .caseInsensitive])
         }
         for p in patterns {
             let hits = entries.indices.filter { bases[$0].range(of: p, options: [.regularExpression, .caseInsensitive]) != nil }
-            if let best = hits.max(by: { entries[$0].data.count < entries[$1].data.count }) { return entries[best] }
+            if let best = hits.max(by: { isWorse(entries[$0], than: entries[$1]) }) { return entries[best] }
         }
         return nil
+    }
+
+    private static func isStyled(_ name: String) -> Bool {
+        name.range(of: #"\.(ass|ssa)$"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// True when `b` is the better pick: plain SRT/VTT over ASS/SSA, then the bigger file.
+    private static func isWorse(_ a: ZipReader.Entry, than b: ZipReader.Entry) -> Bool {
+        let sa = isStyled(a.name), sb = isStyled(b.name)
+        if sa != sb { return sa }
+        return a.data.count < b.data.count
     }
 
     func download(_ r: SubtitleResult, season: Int?, episode: Int?) async throws -> (text: String, cues: [SubtitleCue]) {
@@ -156,9 +167,9 @@ struct SubDL: Sendable {
 
         var file = data
         if data.starts(with: [0x50, 0x4B]) {
-            let entries = try ZipReader.entries(data).filter { $0.name.range(of: #"\.(srt|vtt)$"#, options: [.regularExpression, .caseInsensitive]) != nil }
+            let entries = try ZipReader.entries(data).filter { $0.name.range(of: #"\.(srt|vtt|ass|ssa)$"#, options: [.regularExpression, .caseInsensitive]) != nil }
             guard !entries.isEmpty else { throw SubtitleError.noFile }
-            var pick = entries.max { $0.data.count < $1.data.count }!
+            var pick = entries.max { Self.isWorse($0, than: $1) }!
             if let season, let episode, entries.count > 1 {
                 // Packs hold several episodes: take the file for this one, never a different episode.
                 if let named = Self.episodeFile(entries, season: season, episode: episode) {
@@ -170,7 +181,7 @@ struct SubDL: Sendable {
             file = pick.data
         }
         let text = SubtitleParser.decode(file, lang: r.lang)
-        let cues = SubtitleParser.parse(text)
+        let cues = SubtitleParser.parse(text, lang: r.lang)
         guard !cues.isEmpty else { throw SubtitleError.empty }
         return (text, cues)
     }
@@ -215,8 +226,10 @@ enum SubtitleParser {
         return hours * 3600 + mins * 60 + sec + frac
     }
 
-    /// SRT and WebVTT. Keeps <i>, drops every other tag and ASS-style {...} codes.
-    static func parse(_ text: String) -> [SubtitleCue] {
+    /// SRT, WebVTT and ASS/SSA. Keeps <i>, drops every other tag and ASS-style {...} codes.
+    /// `lang` matters for ASS only: unless it is ZH, JA or KO, lines with CJK characters are dropped from bilingual events.
+    static func parse(_ text: String, lang: String = "") -> [SubtitleCue] {
+        if text.range(of: "[Events]", options: .caseInsensitive) != nil { return parseASS(text, lang: lang) }
         var cues: [SubtitleCue] = []
         let blocks = text.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n\n")
         for block in blocks {
@@ -231,6 +244,55 @@ enum SubtitleParser {
             if !body.isEmpty { cues.append(SubtitleCue(start: start, end: end, text: body)) }
         }
         return cues.sorted { $0.start < $1.start }
+    }
+
+    private static let assFields = ["layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"]
+
+    private static func isCJK(_ c: Unicode.Scalar) -> Bool {
+        switch c.value {
+        case 0x3000...0x9FFF, 0xAC00...0xD7AF, 0xFF00...0xFFEF: true
+        default: false
+        }
+    }
+
+    static func parseASS(_ text: String, lang: String = "") -> [SubtitleCue] {
+        let keepCJK = ["ZH", "JA", "KO"].contains(lang.uppercased())
+        var fields = assFields
+        var inEvents = false
+        var cues: [SubtitleCue] = []
+        var seen = Set<SubtitleCue>()
+        for raw in text.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("[") {
+                inEvents = line.lowercased().hasPrefix("[events]")
+                continue
+            }
+            guard inEvents else { continue }
+            if line.lowercased().hasPrefix("format:") {
+                let list = line.dropFirst(7).split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+                if list.contains("start"), list.contains("end"), list.contains("text") { fields = list }
+                continue
+            }
+            guard line.lowercased().hasPrefix("dialogue:") else { continue }
+            let parts = line.dropFirst(9).split(separator: ",", maxSplits: fields.count - 1, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == fields.count,
+                  let si = fields.firstIndex(of: "start"), let ei = fields.firstIndex(of: "end"), let ti = fields.firstIndex(of: "text"),
+                  let start = parseTime(parts[si]), let end = parseTime(parts[ei]), end > start else { continue }
+            let body = parts[ti]
+            if body.range(of: #"\{[^}]*\\p[1-9][^}]*\}"#, options: .regularExpression) != nil { continue }
+            var clean = body.replacingOccurrences(of: #"\{[^}]*\}"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\\N", with: "\n")
+                .replacingOccurrences(of: "\\n", with: "\n")
+                .replacingOccurrences(of: "\\h", with: " ")
+            if !keepCJK {
+                clean = clean.components(separatedBy: "\n").filter { !$0.unicodeScalars.contains(where: isCJK) }.joined(separator: "\n")
+            }
+            clean = clean.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { continue }
+            let cue = SubtitleCue(start: start, end: end, text: clean)
+            if seen.insert(cue).inserted { cues.append(cue) }
+        }
+        return cues.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }.map(\.element)
     }
 
     static func cue(in cues: [SubtitleCue], at t: Double) -> SubtitleCue? {
@@ -330,6 +392,12 @@ final class SubtitleController {
     private(set) var text = ""
     private(set) var offset = 0.0
     private(set) var clockSeen = false
+    /// The viewer changed the delay by hand: the automatic alignment leaves this file alone from then on.
+    private(set) var manual = false
+    /// Counts the files loaded or cleared, so something watching can tell a new file from a changed delay.
+    private(set) var generation = 0
+    /// Sync points set by the viewer: the earlier and the later (video position, delay that fit there).
+    var anchors: [(t: Double, offset: Double)] = []
 
     @ObservationIgnored private var position = 0.0
     @ObservationIgnored private var paused = true
@@ -338,7 +406,8 @@ final class SubtitleController {
 
     var isOn: Bool { !cues.isEmpty }
 
-    func load(text: String, cues: [SubtitleCue], name: String, lang: String, offset: Double = 0, scale: Double = 1) {
+    func load(text: String, cues: [SubtitleCue], name: String, lang: String, offset: Double = 0, scale: Double = 1, manual: Bool = false) {
+        self.manual = manual
         self.text = text
         self.baseCues = cues
         self.scale = scale
@@ -346,18 +415,43 @@ final class SubtitleController {
         self.name = name
         self.lang = lang
         self.offset = offset
+        anchors = []
+        generation += 1
     }
 
     func clear() {
-        cues = []; baseCues = []; scale = 1; name = ""; lang = ""; text = ""; offset = 0
+        manual = false
+        cues = []; baseCues = []; scale = 1; name = ""; lang = ""; text = ""; offset = 0; anchors = []
+        generation += 1
     }
 
     func setScale(_ k: Double) {
+        anchors = []
         scale = k
         cues = k == 1 ? baseCues : SubtitleSync.applyScale(baseCues, k)
     }
 
-    func setOffset(_ value: Double) { offset = (value * 10).rounded() / 10 }
+    func setOffset(_ value: Double, record: Bool = true) {
+        offset = (value * 10).rounded() / 10
+        if record { recordAnchor() }
+    }
+
+    /// The result of the automatic alignment: the speed and delay that fit the video's sound. Not an adjustment by hand.
+    func align(scale k: Double, offset value: Double) {
+        if abs(k - scale) > 0.0000001 { setScale(k) }
+        anchors = []
+        setOffset(value, record: false)
+    }
+
+    private func recordAnchor() {
+        guard clockSeen else { return }
+        let anchor = (t: livePosition(), offset: offset)
+        guard let first = anchors.first, let last = anchors.last else { anchors = [anchor]; return }
+        // Adjusting again near an existing point refines it; a point far from both becomes the later one.
+        if abs(anchor.t - last.t) < 120 { anchors[anchors.count - 1] = anchor }
+        else if abs(anchor.t - first.t) < 120 { anchors[0] = anchor }
+        else { anchors = [first, anchor] }
+    }
 
     /// The video position now, coasting a little past the last report like `cue(at:)`.
     func livePosition(at date: Date = Date()) -> Double {
@@ -371,7 +465,10 @@ final class SubtitleController {
         weight = 0
     }
 
-    func nudge(_ delta: Double) { offset = ((offset + delta) * 10).rounded() / 10 }
+    func nudge(_ delta: Double) {
+        manual = true
+        setOffset(offset + delta)
+    }
 
     /// Called by the video player or the page. When several videos report at once, the biggest wins.
     func setClock(position: Double, paused: Bool, weight w: Double = 1) {
@@ -405,6 +502,8 @@ struct SavedSubtitle: Codable {
     var offset: Double
     var at: Date
     var scale: Double? = nil
+    /// The delay was set by hand, so it is not aligned automatically.
+    var manual: Bool? = nil
 }
 
 enum SubtitleStore {
@@ -431,6 +530,33 @@ enum SubtitleStore {
         // Keep only the 12 most recent.
         for k in map.keys.sorted(by: { map[$0]!.at > map[$1]!.at }).dropFirst(12) { map[k] = nil }
         if let data = try? JSONEncoder().encode(map) { try? data.write(to: url, options: .atomic) }
+    }
+
+    /// Saves what the controller shows (file, delay, speed, whether the delay was set by hand) as the choice for the episode or movie.
+    static func remember(_ request: PlaybackRequest, _ c: SubtitleController) {
+        save(key(request.ref, season: request.season, episode: request.episode),
+             SavedSubtitle(name: c.name, lang: c.lang, text: c.text, offset: c.offset, at: Date(), scale: c.scale, manual: c.manual))
+    }
+
+    // A series whose subtitles were switched on keeps them on for its other episodes, until they are turned off for it.
+    private static let showsKey = "cf.subs.shows"
+
+    private static func showKey(_ request: PlaybackRequest) -> String? {
+        request.ref.type == .tv && !request.isCustom ? request.ref.key : nil
+    }
+
+    static func wanted(_ request: PlaybackRequest) -> Bool {
+        guard let k = showKey(request) else { return false }
+        return ((UserDefaults.standard.dictionary(forKey: showsKey) as? [String: Double]) ?? [:])[k] != nil
+    }
+
+    static func setWanted(_ request: PlaybackRequest, _ on: Bool) {
+        guard let k = showKey(request) else { return }
+        var all = (UserDefaults.standard.dictionary(forKey: showsKey) as? [String: Double]) ?? [:]
+        if on { all[k] = Date().timeIntervalSince1970 } else { all[k] = nil }
+        // Keep only the 30 most recent.
+        for old in all.keys.sorted(by: { all[$0]! > all[$1]! }).dropFirst(30) { all[old] = nil }
+        UserDefaults.standard.set(all, forKey: showsKey)
     }
 
     static func forget(_ key: String) {

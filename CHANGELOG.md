@@ -5,10 +5,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Subtitle sheet simplified. With subtitles off it picks the best file by itself (the first of the first 4 results whose length fits the video, else the first readable one). With subtitles on it shows the file in use, the delay buttons, Turn off and the other files. Best match, Sync to this line, Fix drift, the stretch buttons and the explanatory lines are gone. Changing the language picks the best file in that language
+
 ### Added
+- A server page that waits for a tap on its big play button starts by itself, which matters most for the next episode: once the page is in sight, and not before 3 seconds after it opened, CineFlix calls play() on the page's video and presses the page's visible play buttons in every frame (every 1.5 seconds, 14 tries at most), and stops for good once a video of the page has played, so a pause is never undone. A page that starts by itself is left alone
+- Subtitles come on by themselves for the next episode of a series that has them on (kept per series, cleared by Turn off). An episode with no saved choice picks the best file silently once the video's length is known, and does nothing when subtitles are already on
+- Subtitles are aligned with the video's own sound. CineFlix measures when people speak (the 300 to 3400 Hz band) and matches it with when the subtitle lines are shown, at every delay within 2 minutes and at the usual frame-rate speeds. It picks the file that fits the video among the first 4 results (a very clear match is taken at once) and sets that file's delay and speed by itself, also for a file you pick by hand. A delay you set with the buttons is never overridden. The sound is read from the file without playing it, whatever the container (recognised by the file's first bytes): MP4, MOV and M4V through iOS, Matroska and WebM (AAC, MP3, Opus, FLAC), MPEG-TS, FLV and AVI, fetching only the sound of three 100 second stretches (a few megabytes). Where it cannot be read (HLS, WMV, Vorbis, DTS, AC-3 outside MP4, files without an index) the app's own player is listened to while it plays instead. Page players that hide their stream are not aligned
+- ASS and SSA subtitles (`.ass`, `.ssa`) are read, so releases that only come as an ASS file now load. Styling and drawings are dropped, and for a language other than Chinese, Japanese or Korean, the Asian-language lines of two-language files are removed
 - Subtitles are checked against the video's real length. A file that is a few percent too long (a different frame rate, 23.976 against 25 fps) is stretched to fit automatically with the note "Timing stretched to fit the video length", and the sheet has "Undo stretch" / "Stretch to fit". A file that is far too long or looks incomplete shows a note that says so. The stretch is remembered with the choice
-- Best match in the subtitle sheet: tries up to the first 4 results in order and applies the first whose length fits the video ("Trying 2 of 4..."), so at most 4 SubDL downloads per tap
-- Sync to this line in the subtitle sheet: pick the moment a line is spoken, tap the button, and the delay is set so the nearest line (within 10 seconds) shows at that moment
 - Episode subtitle search falls back to the show's name when the TMDB id search finds nothing made for the episode itself
 - Pop-ups and ads are kept out of a server's player page: `window.open` and new-window links do nothing (the page still gets a closed window back, as many players need), the page cannot send the player to another site once it has loaded, and requests to well-known ad and pop-up networks are blocked
 - A server can be set to "Embed page, shown inside a frame (iframe)", for embeds that only run inside an iframe
@@ -31,6 +36,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Chromecast: a Cast button on Home and in the player; what you play goes to the TV and the phone becomes its remote (seek, play/pause, volume, subtitles, next episode). MEGA files and other links are served to the TV from the phone. AirPlay button in the player for normal video links
 
 ### Fixed
+- A subtitle file only slightly longer than the video (up to about 1.5%) is no longer squashed to fit, which used to add minutes of drift. Stretching is kept for real frame-rate differences
+- A season pack zip whose only file is `.ass` no longer fails with "No subtitle file inside the download"
+- A server whose embed only answers a request that says it is for a frame (vidbolt.pro gives the app's own check a 404) is no longer skipped for the next server. On a 404 the address is asked again the way a frame would; a page then means the title is there and it is shown in a frame, and a second 404 still falls back to the next server
+- The player page is now shown even when the server check takes more than half a second
 - A server's embed page can no longer be sent to another site by the page itself. vidbolt.pro did this for pages it does not recognise (it moved its frame through ad sites to a full-screen ad), which hid the player and looked like the server being skipped. Frames inside the embed are left alone
 - A server set to "Embed page, shown inside a frame" keeps the page's own player and controls (servers, episodes, quality, subtitles): the app's player no longer takes over, and the page is shown at once
 - Embed pages that only run inside a frame (they answer "404 Not Found" when opened on their own, such as vidbolt.pro) are now shown inside a frame when that is detected

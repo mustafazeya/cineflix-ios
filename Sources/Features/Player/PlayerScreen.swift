@@ -12,6 +12,8 @@ struct PlayerScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var subtitles = SubtitleController()
     @State private var showSubtitles = false
+    /// Lines the subtitles up with the video's own sound.
+    @State private var autosync = SubtitleAutoSync()
     @State private var cast = CastManager.shared
     /// True while the video plays on the TV and this screen is its remote.
     @State private var casting = false
@@ -235,14 +237,21 @@ struct PlayerScreen: View {
             .simultaneousGesture(TapGesture().onEnded { touched() })
             .animation(.easeOut(duration: 0.25), value: chromeShown)
         }
-        .sheet(isPresented: $showSubtitles) { SubtitleSheet(request: request, controller: subtitles, duration: { track.duration }) }
+        .sheet(isPresented: $showSubtitles) { SubtitleSheet(request: request, controller: subtitles, autosync: autosync, duration: { track.duration }) }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .task(id: request.id) { await resolve() }
         .task(id: request.id) { await watchEnding() }
         .task { await watchChrome() }
         .task(id: request.id) { await revealPageSoon() }
+        .task(id: request.id) { await startSubtitlesIfWanted() }
         .task(id: streams.best) { await playFoundStream() }
+        .task(id: audioSourceKey) { autosync.setSource(await audioSource(), canListen: listensToPlayer) }
+        .onAppear {
+            autosync.onAligned = { saveSubtitle() }
+            autosync.bind(controller: subtitles, video: videoControl, duration: { track.duration })
+        }
+        .onChange(of: subtitles.generation) { _, _ in autosync.subtitleChanged() }
         .onChange(of: pageRevealed) { _, shown in pageControl.mute?(!shown) }
         .animation(.easeOut(duration: 0.25), value: ending)
         .onChange(of: cast.hasSession) { _, connected in
@@ -259,6 +268,7 @@ struct PlayerScreen: View {
             if casting { Task { await cast.updateCaptions(captionText) } }
         }
         .onDisappear {
+            autosync.stop()
             CastProxy.shared.stop()
             guard casting else { return }
             if cast.duration > 0 { save(position: cast.position, duration: cast.duration) }
@@ -312,6 +322,9 @@ struct PlayerScreen: View {
     private var staysInPage: Bool { if case .page(let url) = phase { settings.showsInFrame(url) } else { false } }
 
     private func revealPageSoon() async {
+        // The server check may still be running (it can take a second or two): wait for the page before deciding anything.
+        var waited = 0.0
+        while !Task.isCancelled, case .resolving = phase, waited < 30 { try? await Task.sleep(for: .milliseconds(200)); waited += 0.2 }
         if staysInPage { try? await Task.sleep(for: .milliseconds(300)); if case .page = phase { pageRevealed = true }; return }
         // A page that is still busy (requests going out, its video loading) gets more time: it is the app's own player the viewer wants, and
         // showing the page's loading screen only to switch away from it a moment later is worse than waiting. A page that has gone quiet is
@@ -552,8 +565,68 @@ struct PlayerScreen: View {
         subtitles.resetClock()
         guard settings.hasSubDL, !request.isCustom,
               let s = SubtitleStore.saved(SubtitleStore.key(request.ref, season: request.season, episode: request.episode)) else { return }
-        let cues = SubtitleParser.parse(s.text)
-        if !cues.isEmpty { subtitles.load(text: s.text, cues: cues, name: s.name, lang: s.lang, offset: s.offset, scale: s.scale ?? 1) }
+        let cues = SubtitleParser.parse(s.text, lang: s.lang)
+        if !cues.isEmpty { subtitles.load(text: s.text, cues: cues, name: s.name, lang: s.lang, offset: s.offset, scale: s.scale ?? 1, manual: s.manual ?? false) }
+    }
+
+    private func saveSubtitle() {
+        guard subtitles.isOn else { return }
+        SubtitleStore.remember(request, subtitles)
+        if casting { Task { await cast.updateCaptions(captionText) } }
+    }
+
+    /// A series whose subtitles were on keeps them for its other episodes. An episode that opens with no saved choice gets the best file
+    /// by itself, as if subtitles were turned on in the sheet (which stays closed). It waits until the video's length is known (3 seconds at
+    /// the earliest, 15 at the latest) and gives up after a minute, or as soon as subtitles are on or the sheet is opened.
+    private func startSubtitlesIfWanted() async {
+        guard settings.hasSubDL, !request.isCustom, SubtitleStore.wanted(request) else { return }
+        let id = request.id
+        var waited = 0
+        while !Task.isCancelled, waited < 60 {
+            try? await Task.sleep(for: .seconds(1))
+            waited += 1
+            if id != request.id || subtitles.isOn || showSubtitles || autosync.choosing { return }
+            let length = casting ? cast.duration : track.duration
+            guard (length > 0 && waited >= 3) || waited >= 15 else { continue }
+            let chooser = SubtitleChooser(request: request, controller: subtitles, autosync: autosync, subdlKey: settings.subdlKey,
+                                          duration: { [track, cast] in casting ? cast.duration : track.duration }, quiet: true)
+            guard let results = try? await chooser.search(languages: SubtitleChooser.languages(settings.subLangs)), !results.isEmpty else { return }
+            guard !Task.isCancelled, id == request.id, !subtitles.isOn, !showSubtitles else { return }
+            _ = await chooser.bestMatch(results)
+            return
+        }
+    }
+
+    /// Changes when the address the video's sound can be read from (or the player that plays it) changes.
+    private var audioSourceKey: String {
+        let tail = "|\(casting)|\(playerEpoch)|\(request.id)"
+        switch phase {
+        case .video(let url): return url.absoluteString + (nativeStream?.url.absoluteString ?? "") + tail
+        case .page: return "page:" + (streams.best.map { "\($0.kind.rawValue)\($0.url.absoluteString)" } ?? "") + tail
+        default: return ""
+        }
+    }
+
+    /// The app's own player (not a MEGA file, whose subtitles do not follow its clock) plays the video, so its sound can be listened to.
+    private var listensToPlayer: Bool {
+        if case .video = phase { return !casting }
+        return false
+    }
+
+    /// The address to read the video's sound from, with the headers the page used. An HLS playlist is never offered: it cannot be read
+    /// as a file, the app's own player is listened to instead.
+    private func audioSource() async -> AudioSource? {
+        switch phase {
+        case .video(let url):
+            guard let stream = nativeStream else { return AudioSource(url: url) }
+            return AudioSource(url: stream.url, headers: stream.proxyHeaders)
+        case .page:
+            guard let best = streams.best, best.kind == .file else { return nil }
+            let stream = NativeStream(url: best.url, referer: best.referer, userAgent: best.userAgent, cookies: await pageControl.cookies(for: best.url))
+            return AudioSource(url: stream.url, headers: stream.proxyHeaders)
+        default:
+            return nil
+        }
     }
 
     private func resolve() async {
@@ -573,6 +646,7 @@ struct PlayerScreen: View {
         track.clockWeight = 0
         casting = false
         streams.reset()
+        autosync.reset()
         pageURL = nil
         nativeStream = nil
         nativeFailed = false
@@ -1081,6 +1155,7 @@ private let clockScript = """
       }
     }
   }
+  \(PageAutoPlay.js)
   function pick() {
     var best = null, area = -1;
     document.querySelectorAll('video').forEach(function (v) {
@@ -1118,10 +1193,11 @@ private let clockScript = """
   setInterval(function () {
     applyMute();
     nudge();
+    autoPlay();
     var p = pick();
     if (!p || !isFinite(p.v.currentTime)) {
       // No video here (yet): still say whether this frame is muted, so a late frame gets the app's current state.
-      try { window.webkit.messageHandlers.cineflixClock.postMessage({ idle: true, mute: !!window.__cfMute, rev: rev }); } catch (e) {}
+      try { window.webkit.messageHandlers.cineflixClock.postMessage({ idle: true, mute: !!window.__cfMute, rev: rev, played: !!window.__cfPlayed }); } catch (e) {}
       return;
     }
     try {
@@ -1129,7 +1205,7 @@ private let clockScript = """
       apply(v);
       // Not moving = paused, ended, seeking or buffering.
       var stopped = v.paused || v.ended || v.seeking || v.readyState < 3;
-      window.webkit.messageHandlers.cineflixClock.postMessage({ position: v.currentTime, paused: stopped, weight: p.area + (stopped ? 0 : 1), rev: rev, mute: !!window.__cfMute });
+      window.webkit.messageHandlers.cineflixClock.postMessage({ position: v.currentTime, paused: stopped, weight: p.area + (stopped ? 0 : 1), rev: rev, mute: !!window.__cfMute, played: !!window.__cfPlayed });
     } catch (e) {}
   }, 250);
 })();
@@ -1285,6 +1361,8 @@ struct WebPlayerView: UIViewRepresentable {
         /// The page starts silent (it is hidden while the app looks for its stream). Once the page is shown the app
         /// stops touching its sound, in every frame, including frames and reloads that appear later.
         private var muted = true
+        /// A video on the page has played, so no more play buttons are pressed (see `clockScript`).
+        private var playedOnce = false
 
         /// Moves the largest video, in the page and in every frame, to the time.
         func seek(_ seconds: Double, web: WKWebView) {
@@ -1313,6 +1391,11 @@ struct WebPlayerView: UIViewRepresentable {
                 return
             }
             if message.name == "cineflixClock", let body = message.body as? [String: Any] {
+                // Once any frame's video has played, the other frames stop pressing play buttons too.
+                if let played = body["played"] as? Bool {
+                    if played { playedOnce = true }
+                    else if playedOnce { web?.evaluateJavaScript("window.__cfPlayed = true;", in: message.frameInfo, in: .page) { _ in } }
+                }
                 if let reported = body["mute"] as? Bool, reported != muted {
                     web?.evaluateJavaScript("window.__cfMute = \(muted);", in: message.frameInfo, in: .page) { _ in }
                 }
