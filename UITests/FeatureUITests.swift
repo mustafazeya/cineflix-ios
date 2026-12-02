@@ -121,6 +121,8 @@ class FeatureTestCase: XCTestCase {
         app.launchArguments += Self.extraArguments
         // Preview clips load YouTube: only the tests about them want that.
         if !Self.extraArguments.contains("-cf.previews") { app.launchArguments += ["-cf.previews", "NO"] }
+        // Servers saved by an earlier test must not decide how a page plays in this one.
+        if !Self.extraArguments.contains("-cf.resetServers") { app.launchArguments += ["-cf.resetServers", "YES"] }
         if Self.usesMockTMDB { app.launchArguments += ["-cf.tmdbBase", Mock.tmdb + "/3", "-cf.tmdbToken", "test"] }
         app.launch()
     }
@@ -975,39 +977,11 @@ final class FuzzySearchUITests: FeatureTestCase {
     }
 }
 
-/// Skip Intro: the button shows while the position is inside the intro and jumps to its end. Needs the media stand-in
-/// (node scripts/ui-test-servers/mock-media.js <video of about 25 s>, port 8160), which also answers for TheIntroDB.
-final class SkipIntroUITests: FeatureTestCase {
-    override class var extraArguments: [String] {
-        ["-cf.streamBase", "http://127.0.0.1:8160", "-cf.streamType", "video", "-cf.introBase", "http://127.0.0.1:8160/v4/media", "-cf.testClock", "YES", "-cf.nextMinLength", "999"]
-    }
-
-    private func clock() -> Int { Int(app.staticTexts["player-clock"].firstMatch.label) ?? -1 }
-
-    @MainActor func testSkipIntroJumpsToTheEndOfTheIntro() throws {
-        let ids = signIn(profiles: [["name": "Mum"]])
-        Mock.seed(email, ids["Mum"] ?? "", [Mock.progress("tv", 8001, title: "Kikis Club", position: 1, season: 1, episode: 1)])
-        choose("Mum")
-        if !eventually(6, { !app.staticTexts["Who's watching?"].exists }) { app.buttons["profile-Mum"].tap() }
-        goHome()
-        let card = app.buttons["continue-tv:8001"]
-        scrollTo(card, maxSwipes: 2)
-        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
-        XCTAssertTrue(app.buttons["Subtitles"].waitForExistence(timeout: 20), "player opened")
-        let skip = app.buttons["skip-button"]
-        XCTAssertTrue(skip.waitForExistence(timeout: 20), "Skip Intro offered inside the intro")
-        shot("si01-offer")
-        skip.tap()
-        XCTAssertTrue(eventually(10) { self.clock() >= 9 }, "jumped past the intro (clock \(clock()))")
-        XCTAssertTrue(eventually(5) { !self.app.buttons["skip-button"].exists }, "the button is gone after the intro")
-    }
-}
-
 /// When the server in use cannot play a title, the next one in the priority order is used and the player says so.
 final class ServerFallbackUITests: FeatureTestCase {
     override class var extraArguments: [String] {
         let servers = "a|Broken|http://127.0.0.1:8199|video;b|Garage|http://127.0.0.1:8160|video"
-        return ["-cf.testServers", servers, "-cf.testClock", "YES", "-cf.introBase", "http://127.0.0.1:8160/v4/media"]
+        return ["-cf.testServers", servers, "-cf.testClock", "YES"]
     }
 
     private func clock() -> Int { Int(app.staticTexts["player-clock"].firstMatch.label) ?? -1 }
@@ -1046,5 +1020,35 @@ final class PreviewClipUITests: FeatureTestCase {
         let opened = Date()
         XCTAssertTrue(app.otherElements["preview-playing"].waitForExistence(timeout: 60), "the clip started on the details page")
         print("PV-TIMING details clip started \(String(format: "%.1f", Date().timeIntervalSince(opened))) s after the page opened")
+    }
+}
+
+/// A server set to "Embed page, shown inside a frame" keeps its page and controls: the app's own player does not take over, even though
+/// the page loads a plain video file (mock-page.js on port 8161, `via=mp4`).
+final class FrameServerUITests: FeatureTestCase {
+    override class var extraArguments: [String] { ["-cf.testClock", "YES", "-cf.pageReveal", "4", "-cf.testServers", "f|Embed|http://127.0.0.1:8161|frame"] }
+
+    @MainActor func testEmbedPageIsNotReplacedByTheAppsPlayer() throws {
+        Mock.call("POST", Mock.page + "/_test/clear")
+        app.tabBars.buttons["My Stuff"].tap()
+        app.buttons["Videos"].firstMatch.tap()
+        let add = app.buttons["video-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 20))
+        add.tap()
+        let name = app.textFields["video-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Page")
+        let link = app.textFields["video-link"]
+        link.tap()
+        link.typeText("\(Mock.page)/page?via=mp4")
+        app.buttons["video-save"].tap()
+        let row = app.buttons["video-Page"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        sleep(20)
+        let native = Mock.pageLog().filter { $0["path"] as? String == "/media/clip.mp4" && $0["native"] as? Bool == true }
+        XCTAssertTrue(native.isEmpty, "the app's own player did not take over: \(native)")
+        XCTAssertFalse(app.buttons["play-natively"].exists)
     }
 }

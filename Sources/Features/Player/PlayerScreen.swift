@@ -18,9 +18,7 @@ struct PlayerScreen: View {
     /// The user chose to watch on the phone although a TV is connected.
     @State private var localOnly = false
     @State private var track = PositionTrack()
-    /// Skip intro / recap: when they run (from TheIntroDB), the button on offer, and the handles to seek the video that is playing.
-    @State private var intro = IntroSegments()
-    @State private var skipOffer: SkipOffer?
+    /// The handle to seek the video that is playing.
     @State private var videoControl = VideoControl()
     /// "Switched to Garage": the title could not be played from the server in use, so the next one in the priority order was used.
     @State private var serverNote: String?
@@ -100,7 +98,7 @@ struct PlayerScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .video(let url):
                 VideoPlayerView(subtitles: subtitles, url: url, access: !nativeViaPhone && nativeStream?.url == url ? nativeStream : nil, resume: request.resume,
-                                onProgress: { [id = request.id] p, d in progressed(p, d, for: id) }, onClock: { subtitles.setClock(position: $0, paused: $1); track.position = $0; track.paused = $1; checkSkip($0) },
+                                onProgress: { [id = request.id] p, d in progressed(p, d, for: id) }, onClock: { subtitles.setClock(position: $0, paused: $1); track.position = $0; track.paused = $1 },
                                 onEnd: { [id = request.id] in ended(for: id) },
                                 onTouch: touched, control: videoControl, onControls: systemControls,
                                 onFail: pageURL == nil ? nil : { [id = request.id] in if id == request.id { nativeFailed(url) } },
@@ -179,27 +177,6 @@ struct PlayerScreen: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            if let offer = skipOffer, upNext == nil || ending == nil, !isFailed {
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        Button(action: { skip(offer) }) {
-                            Label(offer.label, systemImage: "forward.fill")
-                                .font(.system(size: 17, weight: .semibold))
-                                .padding(.horizontal, 6)
-                                .frame(height: 44)
-                        }
-                        .buttonStyle(.glass)
-                        .accessibilityIdentifier("skip-button")
-                    }
-                }
-                .padding(.horizontal, 16)
-                // Above the system player's own controls while they are showing.
-                .padding(.bottom, chromeShown ? 150 : 70)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
-
             if let serverNote {
                 VStack {
                     Text(serverNote)
@@ -258,7 +235,7 @@ struct PlayerScreen: View {
             .simultaneousGesture(TapGesture().onEnded { touched() })
             .animation(.easeOut(duration: 0.25), value: chromeShown)
         }
-        .sheet(isPresented: $showSubtitles) { SubtitleSheet(request: request, controller: subtitles) }
+        .sheet(isPresented: $showSubtitles) { SubtitleSheet(request: request, controller: subtitles, duration: { track.duration }) }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .task(id: request.id) { await resolve() }
@@ -308,22 +285,9 @@ struct PlayerScreen: View {
         .background(Color.black)
     }
 
-    /// Offers "Skip Intro" or "Skip Recap" while the position is inside a known segment.
-    private func checkSkip(_ position: Double) {
-        let offer = intro.offer(at: position)
-        if offer != skipOffer { withAnimation(.easeOut(duration: 0.2)) { skipOffer = offer } }
-    }
-
-    private func skip(_ offer: SkipOffer) {
-        withAnimation(.easeOut(duration: 0.2)) { skipOffer = nil }
-        if case .page = phase { pageControl.seek?(offer.to) } else { videoControl.seek(to: offer.to) }
-        track.position = offer.to
-    }
-
     /// The page's own clock follows the largest video in any frame, which is also the one to continue from.
     private func pageClock(position: Double, paused: Bool, weight: Double) {
         subtitles.setClock(position: position, paused: paused, weight: weight)
-        checkSkip(position)
         if weight >= track.clockWeight || Date().timeIntervalSince(track.clockAt) > 1.5 {
             track.position = position
             track.clockWeight = weight
@@ -343,7 +307,12 @@ struct PlayerScreen: View {
         .background(Color.black.ignoresSafeArea())
     }
 
+    /// The server is set to "Embed page, shown inside a frame": its own player and controls (servers, episodes, quality, subtitles) are what
+    /// the viewer wants, as on the TV, so the page is shown at once and never swapped for the app's player.
+    private var staysInPage: Bool { if case .page(let url) = phase { settings.showsInFrame(url) } else { false } }
+
     private func revealPageSoon() async {
+        if staysInPage { try? await Task.sleep(for: .milliseconds(300)); if case .page = phase { pageRevealed = true }; return }
         // A page that is still busy (requests going out, its video loading) gets more time: it is the app's own player the viewer wants, and
         // showing the page's loading screen only to switch away from it a moment later is worse than waiting. A page that has gone quiet is
         // shown after the normal wait, and the longest any page is given is 45 seconds.
@@ -367,9 +336,9 @@ struct PlayerScreen: View {
 
     /// The page's stream is known: after a moment (a master playlist may follow a quality playlist) it plays in the app's own player.
     private func playFoundStream() async {
-        guard let found = streams.best else { return }
+        guard let found = streams.best, !staysInPage else { return }
         try? await Task.sleep(for: .milliseconds(1200))
-        guard !Task.isCancelled, case .page = phase, !preferPage, let best = streams.best, best.url == found.url else { return }
+        guard !Task.isCancelled, case .page = phase, !preferPage, !staysInPage, let best = streams.best, best.url == found.url else { return }
         // A file of a few hundred bytes is not a video: it is the first piece of a stream the page puts together itself, and the page's own
         // player is the only thing that can play that. Leave it to the page.
         if best.kind == .file {
@@ -584,7 +553,7 @@ struct PlayerScreen: View {
         guard settings.hasSubDL, !request.isCustom,
               let s = SubtitleStore.saved(SubtitleStore.key(request.ref, season: request.season, episode: request.episode)) else { return }
         let cues = SubtitleParser.parse(s.text)
-        if !cues.isEmpty { subtitles.load(text: s.text, cues: cues, name: s.name, lang: s.lang, offset: s.offset) }
+        if !cues.isEmpty { subtitles.load(text: s.text, cues: cues, name: s.name, lang: s.lang, offset: s.offset, scale: s.scale ?? 1) }
     }
 
     private func resolve() async {
@@ -611,17 +580,8 @@ struct PlayerScreen: View {
         if request.resumeKey != nil, request.resume == 0 { request.resume = library.resumePosition(request.resumeKey) }
         track.position = request.resume
         phase = .resolving
-        intro = IntroSegments()
-        skipOffer = nil
         loadSavedSubtitle()
         Task { await prefetchNext() }
-        if !request.isCustom, request.mega == nil {
-            let id = request.id
-            Task {
-                let found = await IntroDB.segments(request.ref.type, id: request.ref.id, season: request.season, episode: request.episode)
-                if id == request.id { intro = found }
-            }
-        }
         do {
             if let m = request.mega {
                 let download = try await megaDownload(m)
@@ -855,7 +815,7 @@ struct VideoPlayerView: UIViewControllerRepresentable {
     let onClock: (Double, Bool) -> Void
     let onEnd: () -> Void
     var onTouch: (() -> Void)?
-    /// Lets the screen seek this player (skip intro).
+    /// Lets the screen seek this player.
     var control: VideoControl?
     /// Whether the system player's own controls are on screen. Called when that changes.
     var onControls: ((Bool) -> Void)?
@@ -1175,7 +1135,7 @@ private let clockScript = """
 })();
 """
 
-private func makeWebView(handler: WKScriptMessageHandler, clock: Bool = false, streams: Bool = false) -> WKWebView {
+private func makeWebView(handler: WKScriptMessageHandler, clock: Bool = false, streams: Bool = false, blockAds: Bool = false) -> WKWebView {
     let config = WKWebViewConfiguration()
     config.allowsInlineMediaPlayback = true
     config.mediaTypesRequiringUserActionForPlayback = []
@@ -1190,6 +1150,9 @@ private func makeWebView(handler: WKScriptMessageHandler, clock: Bool = false, s
         // At document start, in every frame, so the hooks are in place before the page's own scripts make their first request.
         config.userContentController.addUserScript(WKUserScript(source: streamDetectScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         config.userContentController.add(WeakHandler(handler), name: "cineflixStream")
+    }
+    if blockAds {
+        config.userContentController.addUserScript(WKUserScript(source: AdBlock.popupScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     }
     let web = WKWebView(frame: .zero, configuration: config)
     web.isOpaque = false
@@ -1220,14 +1183,20 @@ struct WebPlayerView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> WKWebView {
-        let web = makeWebView(handler: context.coordinator, clock: true, streams: true)
+        let web = makeWebView(handler: context.coordinator, clock: true, streams: true, blockAds: true)
         if let onTouch { web.addGestureRecognizer(TouchWatcher(onTouch)) }
         control.web = web
         let coordinator = context.coordinator
         control.mute = { [weak web, weak coordinator] on in if let web { coordinator?.setMuted(on, web: web) } }
         control.seek = { [weak web, weak coordinator] seconds in if let web { coordinator?.seek(seconds, web: web) } }
         web.navigationDelegate = context.coordinator
-        if inFrame { coordinator.showInFrame(web) } else { web.load(URLRequest(url: url)) }
+        web.uiDelegate = context.coordinator
+        // The block list is in place before the first request goes out.
+        let url = url
+        AdBlock.install(in: web.configuration.userContentController) { [weak web, weak coordinator] in
+            guard let web else { return }
+            if inFrame { coordinator?.showInFrame(web) } else { web.load(URLRequest(url: url)) }
+        }
         for delay in [1.5, 4.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak web, weak coordinator] in
                 if let web { coordinator?.checkNeedsFrame(web) }
@@ -1247,8 +1216,27 @@ struct WebPlayerView: UIViewRepresentable {
         web.loadHTMLString("", baseURL: nil)
     }
 
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         var parent: WebPlayerView
+        /// The page has started showing, so from now on it may not send the player to another site.
+        private var committed = false
+
+        /// Pop-up windows are never opened.
+        func webView(_ web: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
+
+        func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) { committed = true }
+
+        func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+            if committed, action.targetFrame?.isMainFrame == true, let target = action.request.url, target.scheme?.hasPrefix("http") == true,
+               AdBlock.leavesSite(target, from: parent.url), target.host() != web.url?.host() {
+                decisionHandler(.cancel)
+            } else if action.targetFrame == nil {
+                decisionHandler(.cancel)
+            } else {
+                decisionHandler(.allow)
+            }
+        }
+
         init(_ parent: WebPlayerView) { self.parent = parent }
 
         private var cueKey = ""

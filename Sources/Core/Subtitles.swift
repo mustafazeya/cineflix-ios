@@ -44,19 +44,45 @@ enum SubtitleError: LocalizedError {
 struct SubDL: Sendable {
     let key: String
 
-    func search(_ ref: MediaRef, season: Int?, episode: Int?, languages: [String]) async throws -> [SubtitleResult] {
-        var comps = URLComponents(string: "https://api.subdl.com/api/v1/subtitles")!
-        var q = [URLQueryItem(name: "api_key", value: key),
-                 URLQueryItem(name: "tmdb_id", value: String(ref.id)),
-                 URLQueryItem(name: "type", value: ref.type.rawValue),
-                 URLQueryItem(name: "languages", value: languages.joined(separator: ",")),
-                 URLQueryItem(name: "subs_per_page", value: "30")]
-        if ref.type == .tv, let season, let episode {
-            q += [URLQueryItem(name: "season_number", value: String(season)),
-                  URLQueryItem(name: "episode_number", value: String(episode))]
+    /// `title` enables a second search by show name for episodes, used when the TMDB id search finds nothing made for this episode.
+    func search(_ ref: MediaRef, season: Int?, episode: Int?, languages: [String], title: String? = nil) async throws -> [SubtitleResult] {
+        var q = [URLQueryItem(name: "tmdb_id", value: String(ref.id))]
+        let tvEpisode = ref.type == .tv && season != nil && episode != nil
+        if tvEpisode {
             // No full_season filter: most episodes only exist inside season packs, which are picked apart on download.
+            q += [URLQueryItem(name: "season_number", value: String(season!)),
+                  URLQueryItem(name: "episode_number", value: String(episode!))]
         }
-        comps.queryItems = q
+        var out = try await fetch(q, type: ref.type, episode: episode, languages: languages)
+
+        let name = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if tvEpisode, !name.isEmpty, !out.contains(where: { !$0.pack }) {
+            let byName = [URLQueryItem(name: "film_name", value: name),
+                          URLQueryItem(name: "season_number", value: String(season!)),
+                          URLQueryItem(name: "episode_number", value: String(episode!))]
+            if let more = try? await fetch(byName, type: .tv, episode: episode, languages: languages) {
+                var seen = Set(out.map(\.url))
+                out += more.filter { seen.insert($0.url).inserted }
+            }
+        }
+        // Preferred language first, then subtitles made for this exact episode before season packs,
+        // then regular before hearing-impaired.
+        return out.enumerated().sorted { a, b in
+            let la = languages.firstIndex(of: a.element.lang) ?? 99
+            let lb = languages.firstIndex(of: b.element.lang) ?? 99
+            if la != lb { return la < lb }
+            if a.element.pack != b.element.pack { return !a.element.pack }
+            if a.element.hi != b.element.hi { return !a.element.hi }
+            return a.offset < b.offset
+        }.map(\.element)
+    }
+
+    private func fetch(_ extra: [URLQueryItem], type: MediaType, episode: Int?, languages: [String]) async throws -> [SubtitleResult] {
+        var comps = URLComponents(string: "https://api.subdl.com/api/v1/subtitles")!
+        comps.queryItems = [URLQueryItem(name: "api_key", value: key)] + extra
+            + [URLQueryItem(name: "type", value: type.rawValue),
+               URLQueryItem(name: "languages", value: languages.joined(separator: ",")),
+               URLQueryItem(name: "subs_per_page", value: "30")]
         var req = URLRequest(url: comps.url!, timeoutInterval: 15)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, resp) = try await URLSession.shared.data(for: req)
@@ -84,18 +110,9 @@ struct SubDL: Sendable {
                 url: url.replacingOccurrences(of: #"([?&])api_key=[^&]*&?"#, with: "$1", options: .regularExpression)
                     .trimmingCharacters(in: CharacterSet(charactersIn: "?&")),
                 author: (s["author"] as? String) ?? "",
-                pack: ref.type == .tv && Self.isPack(s, episode: episode)))
+                pack: type == .tv && Self.isPack(s, episode: episode)))
         }
-        // Preferred language first, then subtitles made for this exact episode before season packs,
-        // then regular before hearing-impaired.
-        return out.enumerated().sorted { a, b in
-            let la = languages.firstIndex(of: a.element.lang) ?? 99
-            let lb = languages.firstIndex(of: b.element.lang) ?? 99
-            if la != lb { return la < lb }
-            if a.element.pack != b.element.pack { return !a.element.pack }
-            if a.element.hi != b.element.hi { return !a.element.hi }
-            return a.offset < b.offset
-        }.map(\.element)
+        return out
     }
 
     /// A result is a season pack when SubDL says so, or when its episode range does not include this episode.
@@ -303,7 +320,11 @@ enum ZipReader {
 /// The subtitle currently loaded and the playback clock that drives it.
 @Observable
 final class SubtitleController {
+    /// The lines as shown: the original lines with `scale` applied.
     private(set) var cues: [SubtitleCue] = []
+    /// The lines as downloaded, so a stretch can be undone.
+    private(set) var baseCues: [SubtitleCue] = []
+    private(set) var scale = 1.0
     private(set) var name = ""
     private(set) var lang = ""
     private(set) var text = ""
@@ -317,16 +338,30 @@ final class SubtitleController {
 
     var isOn: Bool { !cues.isEmpty }
 
-    func load(text: String, cues: [SubtitleCue], name: String, lang: String, offset: Double = 0) {
+    func load(text: String, cues: [SubtitleCue], name: String, lang: String, offset: Double = 0, scale: Double = 1) {
         self.text = text
-        self.cues = cues
+        self.baseCues = cues
+        self.scale = scale
+        self.cues = scale == 1 ? cues : SubtitleSync.applyScale(cues, scale)
         self.name = name
         self.lang = lang
         self.offset = offset
     }
 
     func clear() {
-        cues = []; name = ""; lang = ""; text = ""; offset = 0
+        cues = []; baseCues = []; scale = 1; name = ""; lang = ""; text = ""; offset = 0
+    }
+
+    func setScale(_ k: Double) {
+        scale = k
+        cues = k == 1 ? baseCues : SubtitleSync.applyScale(baseCues, k)
+    }
+
+    func setOffset(_ value: Double) { offset = (value * 10).rounded() / 10 }
+
+    /// The video position now, coasting a little past the last report like `cue(at:)`.
+    func livePosition(at date: Date = Date()) -> Double {
+        position + (paused ? 0 : min(max(0, date.timeIntervalSinceReferenceDate - stamp), Self.maxCoast))
     }
 
     func resetClock() {
@@ -369,6 +404,7 @@ struct SavedSubtitle: Codable {
     var text: String
     var offset: Double
     var at: Date
+    var scale: Double? = nil
 }
 
 enum SubtitleStore {

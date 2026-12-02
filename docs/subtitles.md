@@ -14,6 +14,21 @@ While a title plays, tap the **subtitles** button. CineFlix lists subtitles for 
 Tap one: it is downloaded, drawn over the video and remembered for that title. Delay buttons shift the timing if a file is slightly off.
 Results are sorted by your language order, then regular before hearing-impaired.
 
+## Fitting the video
+
+Files differ: another cut, another frame rate, or the wrong file from a pack. CineFlix compares the last subtitle line with the video's real length
+(checked only for videos of 10 minutes or more, and only once the length is known).
+
+- **Stretch**: a file that outlasts the video is scaled by 0.999, 0.96 or 0.95904 (the first that fits). The sheet shows "Timing stretched to fit the video
+  length" and an **Undo stretch** / **Stretch to fit** button. The scale is remembered with the title.
+- **Too long** (no scale fits) or **too short** (ends before 45% of a video of 20 minutes or more): the file is still applied when you pick it, with a note to try another.
+- **Best match** (top of the list): tries the first 4 results in order, applies the first that is fine or can be stretched, and stops. If none of the 4 fit,
+  nothing is applied. It never downloads more than 4 files per tap, to spare the SubDL daily limit. With an unknown video length it applies the first file that loads.
+- **Sync to this line**: at the moment a line is spoken, tap it. The delay is set so the nearest line within 10 seconds starts here.
+- For episodes with no result made for that exact episode, a second search by the show's name is added to the list.
+
+The rules are in `Sources/Core/SubtitleSync.swift` and are the same in the TV app.
+
 ## How the clock works
 
 Subtitles follow the real video clock and nothing else.

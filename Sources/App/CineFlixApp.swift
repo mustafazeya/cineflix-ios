@@ -22,6 +22,7 @@ struct CineFlixApp: App {
         CastManager.shared.configure()
         // Start loading the preview clip player now, so it is ready by the time Home shows.
         if settings.previews, !ProcessInfo.processInfo.isLowPowerModeEnabled { PreviewPlayer.shared.warm() }
+        AdBlock.warm()
     }
 
     var body: some Scene {

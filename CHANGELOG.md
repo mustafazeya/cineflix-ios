@@ -6,9 +6,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Subtitles are checked against the video's real length. A file that is a few percent too long (a different frame rate, 23.976 against 25 fps) is stretched to fit automatically with the note "Timing stretched to fit the video length", and the sheet has "Undo stretch" / "Stretch to fit". A file that is far too long or looks incomplete shows a note that says so. The stretch is remembered with the choice
+- Best match in the subtitle sheet: tries up to the first 4 results in order and applies the first whose length fits the video ("Trying 2 of 4..."), so at most 4 SubDL downloads per tap
+- Sync to this line in the subtitle sheet: pick the moment a line is spoken, tap the button, and the delay is set so the nearest line (within 10 seconds) shows at that moment
+- Episode subtitle search falls back to the show's name when the TMDB id search finds nothing made for the episode itself
+- Pop-ups and ads are kept out of a server's player page: `window.open` and new-window links do nothing (the page still gets a closed window back, as many players need), the page cannot send the player to another site once it has loaded, and requests to well-known ad and pop-up networks are blocked
 - A server can be set to "Embed page, shown inside a frame (iframe)", for embeds that only run inside an iframe
 - Preview clips: a short muted piece of the trailer (about 24 seconds), played by one YouTube player that is loaded in the background when the app starts, so a clip starts about a second after you settle on a title (the first one after opening the app takes a few seconds while the player loads), with YouTube's own pause symbol and controls hidden, plays behind the Home hero and the title page, like a billboard. It starts a moment after you settle on a title, fades in once it is really playing, fades out at the end, and stops when you swipe to another page, leave the screen or put the app in the background. Nothing plays in Low Power Mode, and there is a Preview clips switch under Settings, Playback
-- Skip Intro and Skip Recap: a button while the video is inside a known intro or recap (TheIntroDB timestamps for TMDB titles), in the system player and in player pages
 - Server fallback: when the server in use cannot play a title (the check fails, the title is not there, or the system player reports an error), the next server in the priority order is tried and the player says "Switched to Garage". The server chosen in Settings stays
 - Server priority: the list shows 1, 2, 3 and can be reordered: tap Edit and drag, or swipe right for Up and Down
 - Search forgives typos: a swapped, missing, extra or wrong letter ("avangers", "breking bad", "game of thorns") still finds the title. If TMDB's own search finds little, likely corrections of what was typed are searched too, along with a list of popular titles kept on this phone for a week, and everything is ranked by how close the title is
@@ -27,6 +31,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Chromecast: a Cast button on Home and in the player; what you play goes to the TV and the phone becomes its remote (seek, play/pause, volume, subtitles, next episode). MEGA files and other links are served to the TV from the phone. AirPlay button in the player for normal video links
 
 ### Fixed
+- A server set to "Embed page, shown inside a frame" keeps the page's own player and controls (servers, episodes, quality, subtitles): the app's player no longer takes over, and the page is shown at once
 - Embed pages that only run inside a frame (they answer "404 Not Found" when opened on their own, such as vidbolt.pro) are now shown inside a frame when that is detected
 - "Stream server error (403)" when switching to a server that refuses the app's own pre-check (servers that guard against hot-linking): such a server is now opened as a web page, where it answers itself. A new server starts with the stream type of the one in use
 - Switching the active server could be undone by another device when this phone's clock was off: versions of the shared server list now come from the sync server's clock, and an edit made here that is not sent yet always wins
