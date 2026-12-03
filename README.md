@@ -14,8 +14,11 @@ The LG TV version lives in [cineflix-webos](https://github.com/mustafazeya/cinef
 ## Features
 
 - **Home**: hero carousel with title logos, Continue Watching, Recently Added to your library, Top 10 Today, new releases, popular and top rated, coming soon, genres
-- **Title page**: logo, rating, runtime, age rating, Play or Resume, My List, Mark watched, Trailer, Share, seasons and episodes (watched checks and progress), cast (tap to browse by actor), More Like This
+- **Title page**: logo, rating, runtime, age rating, Play or Resume, My List, Mark watched, Trailer, Share, seasons and episodes (watched checks and progress), cast (tap to browse by actor), the collection a movie belongs to (banner and its movies in release order), More Like This
 - **Browse**: movies or TV, sort, genre, year or decade, actor, minimum rating, hide watched, endless scrolling
+- **Collections** (franchises): a screen with the movies in release order, a Play/Resume button for the next one not watched, and a Collections row in search results
+- **Streaming** tab: browse by service (Netflix, Prime Video, Disney+ and the rest of your region), subscription, free and ad-supported only; tiles, "<Service> Movies/Shows" rows, a "Streaming on" filter in Browse and service tiles in search
+- **Browse rows** for Movies and TV Shows: Top 10 in your country, Popular on <service>, Critically Acclaimed, Fan Favourites, Hidden Gems, mood rows (Time Travel, Heist, ...), decades and genres; Home adds "Because you liked <person>"
 - **Search** with trending suggestions
 - **My Stuff**: Continue Watching (long-press to mark watched or remove), My List, Already Watched, Settings
 - **Profiles**: kids profiles with a maximum rating and a PIN, thumbs up or down on titles, and "Because you watched" rows on Home

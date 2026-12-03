@@ -36,6 +36,17 @@ const SHOWS = [
   [8008, 'The Detective', 'TV-PG', [80], 72, 7.3]
 ];
 
+// A collection of three of the movies (listed out of order) and one with no date: TMDB's /collection and /search/collection.
+const COLLECTION = { id: 7001, name: 'Pip Saga Collection', overview: 'The adventures of Pip and friends, in order.', poster_path: '/c7001.jpg', backdrop_path: '/cb7001.jpg', ids: [9002, 9101, 9003, 9001] };
+const collectionParts = () => COLLECTION.ids.map((id) => id === 9101
+  ? { id, title: 'Pip Saga: Untitled', overview: 'Not dated yet.', poster_path: '/p9101.jpg', backdrop_path: null, release_date: '', vote_average: 0, genre_ids: [16], media_type: 'movie' }
+  : strip(find('movie', id), 'movie'));
+const collectionRef = () => ({ id: COLLECTION.id, name: COLLECTION.name, poster_path: COLLECTION.poster_path, backdrop_path: COLLECTION.backdrop_path });
+
+// Streaming services of the region (Prime Video is 119; 9 is Amazon Video, rent and buy), and keyword ids found by name ('whodunit' is unknown, so that row is dropped).
+const PROVIDERS = [[8, 'Netflix', 1], [9, 'Amazon Video', 2], [119, 'Amazon Prime Video', 3], [337, 'Disney Plus', 4], [1899, 'Max', 5], [350, 'Apple TV Plus', 6], [2, 'Apple TV', 7]];
+const providerItem = (p) => ({ provider_id: p[0], provider_name: p[1], logo_path: '/l' + p[0] + '.jpg', display_priority: p[2] });
+
 const GENRES = {
   movie: [[28, 'Action'], [12, 'Adventure'], [16, 'Animation'], [35, 'Comedy'], [80, 'Crime'], [14, 'Fantasy'], [27, 'Horror'], [53, 'Thriller'], [10751, 'Family']],
   tv: [[10759, 'Action & Adventure'], [16, 'Animation'], [35, 'Comedy'], [80, 'Crime'], [18, 'Drama'], [10751, 'Family'], [10762, 'Kids']]
@@ -77,6 +88,7 @@ function details(type, item, url) {
   if (append.includes('images')) d.images = { logos: [] };
   if (type === 'movie') {
     d.runtime = 96;
+    if (COLLECTION.ids.includes(item.id)) d.belongs_to_collection = collectionRef();
     if (append.includes('release_dates')) d.release_dates = releaseDates(item);
   } else {
     d.number_of_seasons = 1;
@@ -112,6 +124,16 @@ function route(req, url) {
     if (term) hits.push({ id: 5, media_type: 'person', name: 'Somebody ' + term });
     return { page: 1, results: hits };
   }
+  if ((m = p.match(/^\/3\/watch\/providers\/(movie|tv)$/))) return { results: PROVIDERS.map(providerItem) };
+  if (p === '/3/search/keyword') {
+    const term = (q.get('query') || '').toLowerCase();
+    return { page: 1, results: term === 'whodunit' ? [] : [{ id: 100 + term.length, name: term + ' (other)' }, { id: 500 + term.length, name: term }] };
+  }
+  if (p === '/3/search/collection') {
+    const term = (q.get('query') || '').toLowerCase();
+    return { page: 1, results: COLLECTION.name.toLowerCase().includes(term) && term ? [Object.assign(collectionRef(), { overview: COLLECTION.overview })] : [] };
+  }
+  if (p === '/3/collection/' + COLLECTION.id) return Object.assign(collectionRef(), { overview: COLLECTION.overview, parts: collectionParts() });
   if ((m = p.match(/^\/3\/(movie|tv)\/(popular|now_playing|top_rated|upcoming|on_the_air|airing_today)$/))) return page(byType(m[1]).slice().sort((a, b) => b.popularity - a.popularity), m[1]);
   if ((m = p.match(/^\/3\/(movie|tv)\/(\d+)\/videos$/))) return { results: [{ site: 'YouTube', type: 'Trailer', official: true, key: 'aqz-KE-bpKQ' }] };
   if ((m = p.match(/^\/3\/tv\/(\d+)\/season\/(\d+)$/))) {

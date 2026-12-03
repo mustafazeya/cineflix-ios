@@ -5,6 +5,11 @@ struct PersonFilter: Hashable {
     let name: String
 }
 
+struct ProviderFilter: Hashable {
+    let id: Int
+    let name: String
+}
+
 enum BrowseSort: String, CaseIterable, Identifiable {
     case popular, top, newest, votes
     var id: String { rawValue }
@@ -25,8 +30,10 @@ struct BrowseFilters: Hashable {
     var year: String = ""
     var person: PersonFilter?
     var minRating: Double = 0
+    /// Only titles streaming on this service in the region.
+    var provider: ProviderFilter?
 
-    var isDefault: Bool { sort == .popular && genre == nil && year.isEmpty && person == nil && minRating == 0 }
+    var isDefault: Bool { sort == .popular && genre == nil && year.isEmpty && person == nil && minRating == 0 && provider == nil }
 
     static let years: [String] = {
         let current = Calendar.current.component(.year, from: Date())
@@ -56,6 +63,7 @@ struct BrowseView: View {
     @State private var showActor = false
     @State private var generation = 0
     @State private var started = false
+    @State private var providers: [ProviderInfo] = []
 
     var body: some View {
         @Bindable var settings = settings
@@ -75,19 +83,21 @@ struct BrowseView: View {
                     .foregroundStyle(Theme.dim)
                     .padding(.horizontal, 16)
 
-                if items.isEmpty && !loading && page > 0 {
+                if showsRows {
+                    CatalogRowsView(type: filters.type).id(filters.type)
+                } else if items.isEmpty && !loading && page > 0 {
                     EmptyState(title: "Nothing matches", message: "Try removing a filter.", systemImage: "line.3.horizontal.decrease")
                 } else {
                     PosterGrid(items: items) { i in
                         if i >= items.count - 9 { Task { await loadMore() } }
                     }
                 }
-                if loading { ProgressView().tint(.white).frame(maxWidth: .infinity).padding() }
+                if loading && !showsRows { ProgressView().tint(.white).frame(maxWidth: .infinity).padding() }
             }
             .padding(.vertical, 8)
         }
         .background(Theme.bg)
-        .navigationTitle(initial?.person?.name ?? "Browse")
+        .navigationTitle(initial?.person?.name ?? initial?.provider?.name ?? "Browse")
         .toolbarTitleDisplayMode(initial == nil ? .large : .inline)
         .sheet(isPresented: $showActor) {
             ActorPicker(selected: filters.person) { filters.person = $0 }
@@ -96,18 +106,25 @@ struct BrowseView: View {
             guard !started else { return }
             started = true
             if let initial { filters = initial }
-            await reload()
+            if !showsRows { await reload() }
         }
         .onChange(of: filters) { _, new in
             Task {
                 if genres.isEmpty || new.genre == nil { genres = await loadGenres(new.type) }
-                await reload()
+                if !showsRows { await reload() }
             }
         }
         .onChange(of: filters.type) { filters.genre = nil }
-        .onChange(of: settings.hideWatched) { Task { await reload() } }
-        .task(id: filters.type) { genres = await loadGenres(filters.type) }
+        .onChange(of: settings.hideWatched) { Task { if !showsRows { await reload() } } }
+        .task(id: filters.type) {
+            genres = await loadGenres(filters.type)
+            if settings.kidsPolicy == nil { providers = await settings.tmdb.regionProviders(filters.type) }
+        }
     }
+
+    /// With no filter set, the Movies / TV Shows view shows rows (like the TV app's tabs). Setting a filter shows the grid. A kids
+    /// profile, and a page opened for an actor or a streaming service, always get the grid.
+    private var showsRows: Bool { initial == nil && settings.kidsPolicy == nil && filters.isDefault }
 
     // MARK: Filter bar
 
@@ -133,6 +150,16 @@ struct BrowseView: View {
                         ForEach(BrowseFilters.years, id: \.self) { Text($0).tag($0) }
                     }
                 } label: { Chip(title: filters.year.isEmpty ? "Any year" : filters.year, active: !filters.year.isEmpty) }
+
+                if settings.kidsPolicy == nil {
+                    Menu {
+                        Picker("Streaming on", selection: $filters.provider) {
+                            Text("Any service").tag(ProviderFilter?.none)
+                            ForEach(providers) { Text($0.name).tag(ProviderFilter?.some(ProviderFilter(id: $0.id, name: $0.name))) }
+                        }
+                    } label: { Chip(title: filters.provider.map { "On \($0.name)" } ?? "Streaming on", active: filters.provider != nil) }
+                    .accessibilityIdentifier("filter-streaming")
+                }
 
                 Button { showActor = true } label: {
                     Chip(title: filters.person?.name ?? "Any actor", active: filters.person != nil)
@@ -173,6 +200,7 @@ struct BrowseView: View {
         if let g = filters.genre { parts.append(g.name) }
         if !filters.year.isEmpty { parts.append(filters.year) }
         if let p = filters.person { parts.append("with \(p.name)") }
+        if let pr = filters.provider { parts.append("on \(pr.name)") }
         if filters.minRating > 0 { parts.append("rated \(Int(filters.minRating))+") }
         if settings.hideWatched { parts.append("watched hidden") }
         return parts.joined(separator: " \u{00B7} ")
@@ -267,6 +295,7 @@ struct BrowseView: View {
         }
         if f.sort == .newest, (f.yearRange?.1 ?? "9999") > TMDB.today { p["\(dateKey).lte"] = TMDB.today }
         if let person = f.person { p["with_cast"] = String(person.id) }
+        if let pr = f.provider { p.merge(CatalogParams.streamingOn(pr.id, region: tmdb.watchRegion)) { $1 } }
         return try await tmdb.discover(f.type, p)
     }
 }

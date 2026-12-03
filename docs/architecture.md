@@ -25,6 +25,11 @@ install-iphone.sh        build and install on paired iPhones
 | `Core/KidsFilter.swift` | Kids profile rules: rating levels, discover limits and the one `isKidSafe` check used by every list, search and title page |
 | `Core/AppSettings.swift` | Settings with build-time defaults, and the server catalog state |
 | `Core/SubtitleSync.swift` | Pure checks of a subtitle against the video length (stretch verdict, scale, sync to a line) |
+| `Core/Collections.swift` | TMDB collection parsing and the ordering rules (release order, year span, the movie to play next); `TMDB.collection(_:)` and `searchCollections(_:)` use it |
+| `Core/CatalogRows.swift` | Catalog rows: streaming service choice and tiles, service search, discover parameters, decades, mood keywords and their 30 day id cache, the Top 10 label and the "Because you liked" person ranking |
+| `Features/Browse/CatalogRowsView.swift` | The rows of Browse (Movies / TV Shows) and the rows shared with Home |
+| `Features/Streaming/StreamingView.swift` | The Streaming tab and the service tiles |
+| `Features/Detail/CollectionView.swift` | The collection screen |
 | `Core/Subtitles.swift` | SubDL search and download, zip reader, subtitle parser and the subtitle clock |
 | `Features/Player/PlayerScreen.swift` | AVPlayer playback, the web-view player page mode, the clock injected into pages |
 | `Features/Player/StreamDetection.swift` | The script that finds the stream behind a web player page, the choice between candidates, and the headers the native player sends |

@@ -7,6 +7,10 @@ struct SearchView: View {
     @State private var results: [MediaItem] = []
     @State private var trending: [MediaItem] = []
     @State private var searching = false
+    /// Collections whose name matches, asked for once the titles are in (one more request).
+    @State private var collections: [CollectionRef] = []
+    /// The region's streaming services, for the "Streaming services" row when the text names one.
+    @State private var services: [ProviderInfo] = []
 
     var body: some View {
         NavigationStack {
@@ -16,6 +20,10 @@ struct SearchView: View {
         }
     }
 
+    private func matchingServices(_ q: String) -> [ProviderInfo] {
+        settings.kidsPolicy == nil ? StreamingProviders.matching(q, in: services) : []
+    }
+
     private var content: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
         return ScrollView {
@@ -23,9 +31,12 @@ struct SearchView: View {
                 if q.isEmpty {
                     Kicker(text: "Trending this week").padding(.horizontal, 16)
                     PosterGrid(items: trending)
-                } else if results.isEmpty && !searching {
+                } else if results.isEmpty && collections.isEmpty && matchingServices(q).isEmpty && !searching {
                     EmptyState(title: "No results", message: "Nothing found for \"\(q)\".", systemImage: "magnifyingglass")
                 } else {
+                    let matches = matchingServices(q)
+                    if !matches.isEmpty { ServiceTiles(services: matches, title: "Streaming services").accessibilityIdentifier("services-row") }
+                    if !collections.isEmpty { CollectionsRow(collections: collections) }
                     PosterGrid(items: results)
                 }
             }
@@ -34,15 +45,52 @@ struct SearchView: View {
         .background(Theme.bg)
         .navigationTitle("Search")
         .task { trending = (try? await settings.tmdb.trending(nil, week: true)) ?? [] }
+        .task(id: query.isEmpty) {
+            // The services are asked for once, when the first text is typed.
+            if !query.isEmpty, services.isEmpty, settings.kidsPolicy == nil { services = await settings.tmdb.streamingServices() }
+        }
         .task(id: query) {
             let q = query.trimmingCharacters(in: .whitespaces)
-            guard !q.isEmpty else { results = []; return }
+            guard !q.isEmpty else { results = []; collections = []; return }
             searching = true
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
             results = (try? await settings.tmdb.search(q)) ?? []
             searching = false
+            let found = await settings.tmdb.searchCollections(q)
+            guard !Task.isCancelled else { return }
+            collections = found
         }
+    }
+}
+
+/// Collections that match the search: poster and name, each opens the collection.
+private struct CollectionsRow: View {
+    let collections: [CollectionRef]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            RowHeader(title: "Collections")
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 10) {
+                    ForEach(collections, id: \.id) { c in
+                        NavigationLink(value: Route.collection(id: c.id, name: c.name)) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ArtworkBox(url: TMDB.image(c.posterPath ?? c.backdropPath, "w342"), ratio: 2 / 3)
+                                    .frame(width: 116)
+                                Text(c.name).font(.system(size: 12, weight: .semibold)).lineLimit(2)
+                                    .frame(width: 116, alignment: .leading)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("collection-result-\(c.id)")
+                    }
+                }
+            }
+            .contentMargins(.horizontal, 16, for: .scrollContent)
+            .scrollIndicators(.hidden)
+        }
+        .accessibilityIdentifier("collections-row")
     }
 }
 

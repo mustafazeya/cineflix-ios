@@ -307,6 +307,123 @@ final class WatchedUITests: FeatureTestCase {
     }
 }
 
+/// TMDB collections: the section on a movie's page, the collection screen and the search result.
+final class CollectionUITests: FeatureTestCase {
+    @MainActor func testSectionScreenAndSearch() throws {
+        XCTAssertTrue(app.tabBars.buttons["Search"].waitForExistence(timeout: 15))
+        openTitle("Robo", "Robo Pals")
+
+        // The movie's page shows the collection after it loads, this movie marked, in release order.
+        scrollTo(app.buttons["collection-banner"])
+        XCTAssertTrue(app.buttons["collection-current"].waitForExistence(timeout: 10), "current movie is marked")
+        XCTAssertTrue(app.buttons["collection-part-9001"].exists)
+        XCTAssertTrue(app.buttons["collection-part-9003"].exists)
+        shot("c01-collection-section")
+
+        let banner = app.buttons["collection-banner"]
+        XCTAssertTrue(banner.exists)
+        banner.tap()
+        let meta = app.staticTexts["collection-meta"]
+        XCTAssertTrue(meta.waitForExistence(timeout: 15), "collection screen opens")
+        XCTAssertEqual(meta.label, "4 movies \u{00B7} 2020")
+        XCTAssertTrue(app.buttons["collection-play"].exists)
+        shot("c02-collection-screen")
+        // Release order: the first dated movie is the one to play, the undated one is last.
+        XCTAssertTrue(app.staticTexts["Pip the Penguin (2020)"].exists, "plays the first movie not watched")
+        let first = app.buttons["collection-part-9001"], last = app.buttons["collection-part-9101"]
+        scrollTo(last)
+        XCTAssertLessThan(first.frame.minY, last.frame.minY)
+
+        // A movie in the list opens its own page.
+        app.buttons["collection-part-9003"].tap()
+        XCTAssertTrue(app.buttons["collection-current"].waitForExistence(timeout: 15) || app.staticTexts["Garden Gnomes"].waitForExistence(timeout: 15))
+    }
+
+    @MainActor func testSearchShowsMatchingCollections() throws {
+        app.tabBars.buttons["Search"].tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("Pip")
+        let result = app.buttons["collection-result-7001"]
+        XCTAssertTrue(result.waitForExistence(timeout: 15), "the collection is listed")
+        shot("c03-search-collections")
+        result.tap()
+        XCTAssertTrue(app.staticTexts["collection-meta"].waitForExistence(timeout: 15))
+    }
+}
+
+/// Catalog expansion: the Streaming tab, service search, the streaming filter, and the rows of Browse (stand-in TMDB).
+final class CatalogUITests: FeatureTestCase {
+    private func log() -> [String] { (Mock.call("GET", Mock.tmdb + "/_test/log") as? [String]) ?? [] }
+
+    @MainActor func testStreamingTabTilesRowsAndBrowse() throws {
+        let tab = app.tabBars.buttons["Streaming"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 15), "a Streaming tab")
+        tab.tap()
+        // Prime Video is 119; 9 (Amazon Video) is not offered.
+        XCTAssertTrue(app.buttons["service-8"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["service-119"].exists)
+        XCTAssertFalse(app.buttons["service-9"].exists)
+        XCTAssertTrue(app.staticTexts["Netflix Movies"].waitForExistence(timeout: 10))
+        shot("d01-streaming")
+        XCTAssertTrue(eventually(15) { self.log().contains { $0.contains("with_watch_providers=8") && $0.contains("with_watch_monetization_types=flatrate%7Cfree%7Cads") } })
+        XCTAssertFalse(log().contains { $0.contains("monetization_types=rent") || $0.contains("monetization_types=buy") || $0.contains("%7Crent") || $0.contains("%7Cbuy") }, "no rent or buy")
+
+        app.buttons["service-119"].tap()
+        let summary = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'on Amazon Prime Video'")).firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 15), "Browse is set to the service")
+        XCTAssertTrue(eventually(15) { self.log().contains { $0.contains("with_watch_providers=119") && $0.contains("watch_region=US") } })
+        // The Movies / TV toggle keeps the service.
+        app.segmentedControls.buttons["TV Shows"].tap()
+        XCTAssertTrue(eventually(15) { self.log().contains { $0.contains("/discover/tv") && $0.contains("with_watch_providers=119") } })
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'on Amazon Prime Video'")).firstMatch.exists)
+        shot("d02-browse-prime")
+    }
+
+    @MainActor func testSearchFindsServices() throws {
+        app.tabBars.buttons["Search"].tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("prime")
+        let tile = app.buttons["service-119"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 15), "'prime' finds Prime Video")
+        shot("d05-search-services")
+        tile.tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'on Amazon Prime Video'")).firstMatch.waitForExistence(timeout: 15))
+    }
+
+    @MainActor func testBrowseRowsLoadLazilyAndTheServiceFilterShowsAGrid() throws {
+        app.tabBars.buttons["Browse"].tap()
+        XCTAssertTrue(app.staticTexts["Top 10 Movies Today"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Top 10 in United States"].waitForExistence(timeout: 10), "country top 10 sits under Top 10 Today")
+        // Opening the tab does not send a request for every row.
+        sleep(2)
+        let opening = log().filter { $0.contains("/discover/") || $0.contains("/search/keyword") }
+        XCTAssertLessThan(opening.count, 12, "rows load as they come into view: \(opening.count)")
+        shot("d03-browse-rows")
+
+        scrollTo(app.staticTexts["Popular on Netflix"], maxSwipes: 6)
+        scrollTo(app.staticTexts["Critically Acclaimed"], maxSwipes: 6)
+        XCTAssertTrue(eventually(15) { self.log().contains { $0.contains("vote_average.gte=8") && $0.contains("vote_count.gte=5000") } })
+        scrollTo(app.staticTexts["Time Travel"], maxSwipes: 8)
+        XCTAssertTrue(eventually(15) { self.log().contains { $0.contains("with_keywords=") } })
+        shot("d04-browse-more-rows")
+
+        // The TV Shows rows use the TV limits.
+        app.segmentedControls.buttons["TV Shows"].tap()
+        XCTAssertTrue(app.staticTexts["Top 10 Shows Today"].waitForExistence(timeout: 15))
+
+        // A filter turns the rows into the grid again.
+        app.segmentedControls.buttons["Movies"].tap()
+        app.buttons["filter-streaming"].tap()
+        app.buttons["Netflix"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'on Netflix'")).firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.staticTexts["Top 10 Movies Today"].exists)
+    }
+}
+
 /// Thumbs up/down on the title page and the "Because you watched" rows on Home.
 final class RatingsUITests: FeatureTestCase {
     @MainActor func testThumbsAndBecauseYouWatched() throws {

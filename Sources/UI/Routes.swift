@@ -3,6 +3,8 @@ import SwiftUI
 enum Route: Hashable {
     case title(MediaRef)
     case person(id: Int, name: String, type: MediaType)
+    case collection(id: Int, name: String)
+    case provider(id: Int, name: String, type: MediaType)
     case mega(videoID: String, folder: String?)
 }
 
@@ -14,6 +16,10 @@ extension View {
                 DetailView(ref: ref)
             case .person(let id, let name, let type):
                 BrowseView(initial: BrowseFilters(type: type, person: PersonFilter(id: id, name: name)))
+            case .provider(let id, let name, let type):
+                BrowseView(initial: BrowseFilters(type: type, provider: ProviderFilter(id: id, name: name)))
+            case .collection(let id, let name):
+                CollectionView(id: id, name: name)
             case .mega(let videoID, let folder):
                 MegaFolderView(videoID: videoID, folder: folder)
             }

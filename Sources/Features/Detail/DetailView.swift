@@ -15,6 +15,8 @@ struct DetailView: View {
     @State private var loadingEpisodes = false
     @State private var expanded = false
     @State private var blocked = false
+    /// The movies of the collection the title belongs to, fetched after the page is shown.
+    @State private var collection: CollectionInfo?
 
     var body: some View {
         ScrollView {
@@ -34,6 +36,7 @@ struct DetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task(id: LoadKey(ref: ref, policy: settings.kidsPolicy)) { await load() }
         .task { await catalog.refresh(settings) }
+        .task(id: details?.collection?.id) { await loadCollection() }
     }
 
     private struct LoadKey: Hashable { let ref: MediaRef; let policy: KidsPolicy? }
@@ -128,6 +131,7 @@ struct DetailView: View {
             VStack(alignment: .leading, spacing: 28) {
                 if item.type == .tv, !d.seasons.isEmpty { episodesSection(d) }
                 if !d.cast.isEmpty { castRow(d) }
+                if let cref = d.collection, let c = collection, c.id == cref.id, c.parts.count > 1 { collectionSection(cref, c) }
                 if !d.recommendations.isEmpty { MediaRow(title: "More Like This", items: d.recommendations) }
             }
             .padding(.top, 30)
@@ -283,6 +287,71 @@ struct DetailView: View {
             .contentMargins(.horizontal, 16, for: .scrollContent)
             .scrollIndicators(.hidden)
         }
+    }
+
+    // MARK: Collection
+
+    /// A banner for the collection (franchise) the movie belongs to, then its movies in release order with this one marked.
+    private func collectionSection(_ collectionRef: CollectionRef, _ c: CollectionInfo) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            RowHeader(title: "Collection")
+            NavigationLink(value: Route.collection(id: c.id, name: c.name)) {
+                ArtworkBox(url: TMDB.image(c.backdropPath ?? collectionRef.backdropPath ?? c.posterPath, "w780"), ratio: 16 / 9, corner: 10)
+                    .overlay {
+                        LinearGradient(colors: [.black.opacity(0.85), .black.opacity(0.2)], startPoint: .bottom, endPoint: .top)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Part of the \(c.name)").font(.system(size: 18, weight: .bold)).lineLimit(2)
+                            Text("View collection")
+                                .font(.system(size: 14, weight: .semibold)).foregroundStyle(.black)
+                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                .background(.white, in: Capsule())
+                        }
+                        .padding(14)
+                    }
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 16)
+            .accessibilityIdentifier("collection-banner")
+
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 10) {
+                    ForEach(c.parts, id: \.ref) { part in
+                        let current = part.id == ref.id
+                        NavigationLink(value: Route.title(part.ref)) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                PosterCard(item: part)
+                                    .overlay {
+                                        if current { RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.accent, lineWidth: 3) }
+                                    }
+                                    .overlay(alignment: .bottomLeading) {
+                                        if current {
+                                            Text("CURRENT").font(.system(size: 9, weight: .bold)).tracking(0.8)
+                                                .padding(.horizontal, 6).padding(.vertical, 3)
+                                                .background(Theme.accent, in: RoundedRectangle(cornerRadius: 3))
+                                                .padding(6)
+                                        }
+                                    }
+                                Text(part.year ?? "").font(.system(size: 12)).foregroundStyle(current ? .white : Theme.dim)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(current)
+                        .accessibilityIdentifier(current ? "collection-current" : "collection-part-\(part.id)")
+                    }
+                }
+            }
+            .contentMargins(.horizontal, 16, for: .scrollContent)
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    private func loadCollection() async {
+        collection = nil
+        guard let id = details?.collection?.id else { return }
+        collection = try? await settings.tmdb.collection(id)
     }
 
     // MARK: Data

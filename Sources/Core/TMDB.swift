@@ -86,6 +86,23 @@ struct TitleDetails: Sendable {
     var recommendations: [MediaItem]
     var certification: String?
     var logoPath: String?
+    /// The collection (franchise) a movie belongs to.
+    var collection: CollectionRef?
+    /// Its director (a series' creator) and top-billed actors, for "Because you liked" rows.
+    var leads: [Lead] = []
+}
+
+/// A TMDB collection: its movies in release order.
+struct CollectionInfo: Sendable {
+    var id: Int
+    var name: String
+    var overview: String
+    var posterPath: String?
+    var backdropPath: String?
+    var parts: [MediaItem]
+
+    var yearSpan: String? { CollectionOrder.yearSpan(parts.map(\.date)) }
+    var countText: String { "\(parts.count) movie\(parts.count == 1 ? "" : "s")" }
 }
 
 struct ItemPage: Sendable {
@@ -129,7 +146,7 @@ private struct RawPage: Decodable {
 
 private struct RawDetails: Decodable {
     struct Credits: Decodable {
-        struct Crew: Decodable { let job: String?; let name: String }
+        struct Crew: Decodable { let id: Int?; let job: String?; let name: String }
         let cast: [CastMember]?
         let crew: [Crew]?
     }
@@ -154,7 +171,7 @@ private struct RawDetails: Decodable {
         struct Logo: Decodable { let filePath: String; let iso6391: String?; let voteAverage: Double? }
         let logos: [Logo]?
     }
-    struct Creator: Decodable { let name: String }
+    struct Creator: Decodable { let id: Int?; let name: String }
 
     let id: Int
     let adult: Bool?
@@ -180,6 +197,7 @@ private struct RawDetails: Decodable {
     let releaseDates: ReleaseDates?
     let contentRatings: ContentRatings?
     let images: Images?
+    let belongsToCollection: CollectionRef?
 }
 
 private struct RawVideoList: Decodable {
@@ -187,6 +205,7 @@ private struct RawVideoList: Decodable {
     let results: [Item]
 }
 
+private struct CollectionSearch: Decodable { let results: [CollectionRef] }
 private struct RawSeason: Decodable { let episodes: [Episode] }
 private struct RawGenres: Decodable { let genres: [Genre] }
 private struct RawCredits: Decodable { let cast: [RawItem] }
@@ -493,6 +512,11 @@ struct TMDB: Sendable {
             if !directors.isEmpty { credit = "Directed by " + directors.joined(separator: ", ") }
         }
 
+        var leads: [Lead] = []
+        if let creator = d.createdBy?.first, let id = creator.id { leads.append(Lead(id: id, name: creator.name, isDirector: true)) }
+        else if let director = (d.credits?.crew ?? []).first(where: { $0.job == "Director" }), let id = director.id { leads.append(Lead(id: id, name: director.name, isDirector: true)) }
+        leads += (d.credits?.cast ?? []).prefix(3).map { Lead(id: $0.id, name: $0.name) }
+
         return TitleDetails(
             item: item,
             tagline: (d.tagline?.isEmpty == false) ? d.tagline : nil,
@@ -505,7 +529,9 @@ struct TMDB: Sendable {
             trailerKey: trailer?.key,
             recommendations: await limited(playable(d.recommendations?.results ?? [], ref.type).filter { $0.posterPath != nil }),
             certification: (cert?.isEmpty == false) ? cert : nil,
-            logoPath: Self.bestLogo(d.images?.logos ?? [], lang: lang)
+            logoPath: Self.bestLogo(d.images?.logos ?? [], lang: lang),
+            collection: ref.type == .movie ? d.belongsToCollection : nil,
+            leads: leads
         )
     }
 
@@ -521,6 +547,54 @@ struct TMDB: Sendable {
         }
         if !Task.isCancelled { RecommendationCache.shared.set(key, items) }     // a row scrolled away mid-load must not cache an empty list
         return items
+    }
+
+    /// A collection with its movies in release order (parts without a date last). Like recommendations, parts without artwork are
+    /// dropped and a kids profile only gets what its policy allows. Throws `blocked` when a kids profile is left with nothing.
+    func collection(_ id: Int) async throws -> CollectionInfo {
+        let c: CollectionPayload = try await fetch("/collection/\(id)")
+        let items = (c.parts ?? []).map { p in
+            MediaItem(id: p.id, type: .movie, title: p.title ?? "", overview: p.overview ?? "", posterPath: p.posterPath,
+                      backdropPath: p.backdropPath, voteAverage: p.voteAverage ?? 0, voteCount: p.voteCount ?? 0,
+                      date: (p.releaseDate?.isEmpty == false) ? p.releaseDate : nil, genreIDs: p.genreIds ?? [], popularity: p.popularity ?? 0)
+        }.filter { $0.posterPath != nil || $0.backdropPath != nil }
+        let parts = CollectionOrder.sorted(await limited(items), date: \.date)
+        if kids != nil, parts.isEmpty { throw Failure.blocked }
+        return CollectionInfo(id: c.id, name: c.name, overview: c.overview ?? "", posterPath: c.posterPath, backdropPath: c.backdropPath, parts: parts)
+    }
+
+    /// Collections whose name matches the text (one request). A kids profile gets none: a collection has no rating of its own.
+    func searchCollections(_ query: String) async -> [CollectionRef] {
+        guard kids == nil, let p: CollectionSearch = try? await fetch("/search/collection", ["query": query, "include_adult": "false"], ttl: 300) else { return [] }
+        return p.results.filter { $0.posterPath != nil || $0.backdropPath != nil }
+    }
+
+    /// The region the availability and "Top 10 in" rows use: the Region setting, US when it is empty.
+    var watchRegion: String { region.trimmingCharacters(in: .whitespaces).isEmpty ? "US" : region.trimmingCharacters(in: .whitespaces).uppercased() }
+
+    /// The streaming services of the region, by display priority.
+    func regionProviders(_ type: MediaType) async -> [ProviderInfo] {
+        guard let p: ProviderListPayload = try? await fetch("/watch/providers/\(type.rawValue)", ["watch_region": watchRegion], ttl: 86400) else { return [] }
+        return StreamingProviders.sortedForFilter(p.providers)
+    }
+
+    /// The tiles of the Streaming page and of service search: the preferred services first, then the rest of the region's list.
+    func streamingServices() async -> [ProviderInfo] {
+        StreamingProviders.tiles(from: await regionProviders(.movie))
+    }
+
+    /// The id of a TMDB keyword by name (kept 30 days), nil when there is none.
+    func keywordID(_ query: String) async -> Int? {
+        await KeywordCache().resolve(query) { q in
+            guard let p: KeywordSearchPayload = try? await fetch("/search/keyword", ["query": q], ttl: 86400) else { return [] }
+            return p.results.map { ($0.id, $0.name) }
+        }
+    }
+
+    /// "Top 10 in <country>": movies from the region's popular list, series from what is popular on its subscription services.
+    func topTen(_ type: MediaType) async throws -> [MediaItem] {
+        if type == .movie { return Array(try await list(.movie, "popular").items.prefix(10)) }
+        return Array(try await discover(.tv, CatalogParams.topTenTV(region: watchRegion)).items.prefix(10))
     }
 
     /// The episode after (season, episode), crossing into the next season. Only aired episodes.

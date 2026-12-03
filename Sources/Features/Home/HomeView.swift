@@ -36,13 +36,16 @@ struct HomeView: View {
                     kidsRows(tmdb)
                 } else {
                     LoadingRow(title: "Top 10 Today", style: .top10) { try await tmdb.trending(nil) }
+                    CountryTopTenRow(type: .movie)
                     LoadingRow(title: "New Releases", style: .landscape) { try await tmdb.list(.movie, "now_playing").items }
                     LoadingRow(title: "Popular Movies") { try await tmdb.list(.movie, "popular").items }
                     LoadingRow(title: "Popular TV Shows", style: .landscape) { try await tmdb.list(.tv, "popular").items }
                     becauseYouWatched
+                    BecauseYouLikedRows()
                     LoadingRow(title: "New Episodes This Week") { try await tmdb.list(.tv, "on_the_air").items }
                     LoadingRow(title: "Top Rated Movies", style: .landscape) { try await tmdb.list(.movie, "top_rated").items }
                     LoadingRow(title: "Top Rated TV Shows") { try await tmdb.list(.tv, "top_rated").items }
+                    catalogRows
                     LoadingRow(title: "Coming Soon", style: .landscape) { try await tmdb.list(.movie, "upcoming").items }
                     ForEach(Array(Self.genres.enumerated()), id: \.offset) { i, g in
                         LoadingRow(title: g.1, style: i % 2 == 0 ? .poster : .landscape) {
@@ -75,6 +78,17 @@ struct HomeView: View {
         .task(id: settings.tmdbToken) { await loadHero() }
     }
 
+
+    /// The first of the catalog rows: two streaming services, Critically Acclaimed, Hidden Gems, two moods and a decade.
+    @ViewBuilder private var catalogRows: some View {
+        ProviderRows(type: .movie, limit: 2)
+        DiscoverRow(title: "Critically Acclaimed", type: .movie, params: CatalogParams.criticallyAcclaimed(tv: false), style: .landscape)
+        DiscoverRow(title: "Hidden Gems", type: .movie, params: CatalogParams.hiddenGems)
+        ForEach(Array(MoodRow.home.enumerated()), id: \.element) { i, mood in
+            MoodRowView(mood: mood, type: .movie, style: i % 2 == 0 ? .landscape : .poster)
+        }
+        DiscoverRow(title: Decade.all[0].title, type: .movie, params: CatalogParams.decade(Decade.all[0], tv: false), style: .landscape)
+    }
 
     /// Up to two rows based on what was thumbed up or watched. They sit among the main rows, so they only load when scrolled near.
     @ViewBuilder private var becauseYouWatched: some View {

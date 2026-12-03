@@ -12,7 +12,17 @@ so they need your keys in `Config/Secrets.xcconfig` and an internet connection.
 | `KidsRealTMDBUITests` | The kids filter against the live TMDB ratings |
 | `ResumeUITests` | Saved links resume at the synced position, push the new position, "Start over" and finished videos delete it, nothing is saved before 10 seconds |
 | `NativeSwitchUITests` | A blob: page plays in the app's own player by itself: stream found by fetch, XHR, `src` and hls.js, master playlist preferred, Referer and cookie sent, one close button, the page player offered once when the stream cannot play, and a page without a stream shown after a few seconds |
+| `CatalogUITests` | The Streaming tab (tiles, rows, Browse for a service with the toggle keeping it), service search, the Browse rows loading lazily and the "Streaming on" filter (stand-in TMDB) |
+| `CollectionUITests` | The Collection section on a movie's page (current movie marked), the collection screen in release order, and a collection in search results (stand-in TMDB) |
 | `SubtitleUITests` | Subtitle search, choosing a result, the subtitle appearing, and turning it off, for a web player page and a native video |
+
+## Unit tests
+
+`CineFlixTests` (`Tests/`) are logic tests that need no app, no network and no keys: the subtitle alignment against real data, the
+container readers, the page auto-play script in a web view, TMDB collections, and the catalog rows (service choice, service search,
+discover parameters, keyword cache, decades, the Top 10 label and the "Because you liked" ranking).
+Run them with `xcodebuild test -only-testing:CineFlixTests`. A few tests read real media from a local server and are skipped unless
+`TEST_RUNNER_CF_MEDIA_BASE` (or `TEST_RUNNER_CF_PAGE_VIDEO`) is set.
 
 ## Prerequisites
 

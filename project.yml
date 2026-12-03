@@ -71,6 +71,8 @@ targets:
       - Sources/Core/AutoSync/RangeAssetLoader.swift
       - Sources/Core/AutoSync/MP4Layout.swift
       - Sources/Features/Player/PageAutoPlay.swift
+      - Sources/Core/Collections.swift
+      - Sources/Core/CatalogRows.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CF_BUNDLE_ID).tests

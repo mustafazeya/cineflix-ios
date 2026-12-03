@@ -46,7 +46,7 @@ struct CineFlixApp: App {
 private struct ContinueCheck: Hashable { let refs: [MediaRef]; let policy: KidsPolicy? }
 private struct AppSession: Hashable { let profile: String?; let policy: KidsPolicy? }
 
-enum AppTab: Hashable { case home, browse, mine, search }
+enum AppTab: Hashable { case home, browse, streaming, mine, search }
 
 struct RootView: View {
     @Environment(AppSettings.self) private var settings
@@ -69,6 +69,12 @@ struct RootView: View {
                 }
                 Tab("Browse", systemImage: "square.grid.2x2.fill", value: AppTab.browse) {
                     NavigationStack { BrowseView().withRoutes() }
+                }
+                // Browse by service: not for kids profiles.
+                if settings.kidsPolicy == nil {
+                    Tab("Streaming", systemImage: "play.tv.fill", value: AppTab.streaming) {
+                        NavigationStack { StreamingView().withRoutes() }
+                    }
                 }
                 Tab("My Stuff", systemImage: "person.crop.circle", value: AppTab.mine) {
                     NavigationStack { MyStuffView().withRoutes() }
