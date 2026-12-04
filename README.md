@@ -22,6 +22,7 @@ The LG TV version lives in [cineflix-webos](https://github.com/mustafazeya/cinef
 - **Search** with trending suggestions
 - **My Stuff**: Continue Watching (long-press to mark watched or remove), My List, Already Watched, Settings
 - **Profiles**: kids profiles with a maximum rating and a PIN, thumbs up or down on titles, and "Because you watched" rows on Home
+- **No adult content**: adult titles are filtered out for every profile, using the TMDB adult flag, keywords and a title rule
 - **Player**: native AVPlayer for MP4 and HLS with resume, Picture in Picture, AirPlay and auto next episode, or an in-app web view for servers that return their own player page
 - **Resume everywhere**: saved links and MEGA files remember their position, synced per profile, with a progress bar and "Start over" in My Videos
 - **Server pages in the app's own player**: a page from your server is opened out of sight, its stream is found and plays in the native player by itself, so AirPlay and Chromecast show the picture. The page only appears when no stream is found or the stream cannot be played

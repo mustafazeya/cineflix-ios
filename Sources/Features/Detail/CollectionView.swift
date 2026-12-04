@@ -22,7 +22,11 @@ struct CollectionView: View {
             if let info {
                 content(info)
             } else if blocked {
-                EmptyState(title: "Not available on this profile", message: "This collection is outside the age limit set for this profile.", systemImage: "hand.raised")
+                if settings.kidsPolicy == nil {
+                    EmptyState(title: "This title is not available.", message: "", systemImage: "hand.raised")
+                } else {
+                    EmptyState(title: "Not available on this profile", message: "This collection is outside the age limit set for this profile.", systemImage: "hand.raised")
+                }
             } else if let error {
                 EmptyState(title: "Couldn't load this collection", message: error, systemImage: "exclamationmark.triangle")
             } else {

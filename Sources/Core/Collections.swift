@@ -21,6 +21,8 @@ nonisolated struct CollectionPayload: Decodable, Sendable {
         let voteCount: Int?
         let genreIds: [Int]?
         let popularity: Double?
+        let adult: Bool?
+        let originalTitle: String?
     }
 
     let id: Int

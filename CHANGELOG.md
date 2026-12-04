@@ -5,6 +5,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+- Search no longer lists a title whose page then says "This title is not available.". The final merged and ranked list (typed text, corrections, local title list) now goes through the same adult check as the title page before it is cut to the display limit, the check is shared across lists, and a lookup that fails is retried once
+- Fixed an adult title showing up when searching for a single letter. The list of popular titles kept on the phone for misspelt searches was saved before the adult filter existed. It is now rebuilt without adult titles, saved lists (My List, Watched, Continue Watching) hide them (hidden, not deleted), and entries now keep TMDB's adult flag
+- The title rule now also covers more adult words in a title (whole words, titles with under 1000 votes)
+- My List, Already Watched, Continue Watching and the "Because you watched" seeds hide entries that are adult or named like that. Only the view is filtered: the saved data and its sync are not changed. Titles now keep the adult flag and original title TMDB gave them, so entries saved from now on are judged by those too
+- Adult titles are removed for every profile, not only kids. Every TMDB request sends `include_adult=false`, results flagged `adult` are dropped everywhere, adult films TMDB does not flag are excluded by keyword in discover lists, and search results, recommendations, collections and title pages are checked title by title (a blocked page says "This title is not available.")
+
 ### Fixed
 - A server page whose video sits in a frame of another site now continues at the position saved on another device (Continue Watching synced from the TV). The seek used to look only at the page itself, so such a page started from the beginning
 - Subtitles come on by themselves whenever a movie or episode opens (the best file is picked with the sheet closed). Turn off in the sheet ends it for that movie or series. Before, it only happened for a series whose subtitles had been picked after the last update

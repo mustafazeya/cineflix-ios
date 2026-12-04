@@ -178,6 +178,9 @@ final class Library {
 
     // MARK: My List
 
+    /// My List as shown. Adult and erotic titles saved earlier stay in the data (and in sync) but are not listed.
+    var shownMyList: [SavedItem] { myList.filter { !AdultContent.hides($0.item) && !AdultScreen.shared.isBlocked($0.item.ref) } }
+
     func inMyList(_ ref: MediaRef) -> Bool { myList.contains { $0.item.ref == ref } }
 
     @discardableResult
@@ -254,7 +257,9 @@ final class Library {
 
     func isWatched(_ ref: MediaRef) -> Bool { watched[ref.key] != nil }
 
-    var watchedItems: [MediaItem] { watched.values.sorted { $0.date > $1.date }.map(\.item) }
+    var watchedItems: [MediaItem] {
+        watched.values.sorted { $0.date > $1.date }.map(\.item).filter { !AdultContent.hides($0) && !AdultScreen.shared.isBlocked($0.ref) }
+    }
 
     func setWatched(_ item: MediaItem, _ on: Bool) {
         if on {
@@ -314,7 +319,14 @@ final class Library {
     var continueWatching: [WatchProgress] {
         progress.values
             .filter(Self.isResumable)
+            .filter { !Self.hidden($0) }
             .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// Progress of a title that must not be shown (only hidden, never removed). Progress has just a title, so it is judged by that and by
+    /// what a title page or list has said about the title this session.
+    private static func hidden(_ p: WatchProgress) -> Bool {
+        AdultContent.titleLooksErotic([p.title], voteCount: nil) || AdultScreen.shared.isBlocked(p.ref)
     }
 
     /// Records progress. Finishing a movie (>95%) moves it to Already Watched; finished episodes get a check mark.
@@ -380,7 +392,8 @@ final class Library {
         var seen = Set<MediaRef>()
         var out: [MediaItem] = []
         func add(_ item: MediaItem) {
-            guard out.count < limit, rating(for: item.ref) >= 0, seen.insert(item.ref).inserted else { return }
+            guard out.count < limit, rating(for: item.ref) >= 0, !AdultContent.hides(item), !AdultScreen.shared.isBlocked(item.ref),
+                  seen.insert(item.ref).inserted else { return }
             out.append(item)
         }
         ratings.values.filter { $0.value > 0 }.sorted { $0.date > $1.date }.forEach { add($0.item) }

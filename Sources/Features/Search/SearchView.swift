@@ -122,10 +122,10 @@ struct MyStuffView: View {
 
                 switch section {
                 case .list:
-                    if library.myList.isEmpty {
+                    if library.shownMyList.isEmpty {
                         EmptyState(title: "Your list is empty", message: "Tap My List on any title to save it here.", systemImage: "plus.circle")
                     } else {
-                        PosterGrid(items: library.myList.map(\.item))
+                        PosterGrid(items: library.shownMyList.map(\.item))
                     }
                 case .watched:
                     if library.watchedItems.isEmpty {

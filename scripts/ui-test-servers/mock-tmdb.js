@@ -146,6 +146,7 @@ function route(req, url) {
     return it ? page(byType(m[1]).filter((x) => x.id !== it.id), m[1]) : null;
   }
   if ((m = p.match(/^\/3\/(movie|tv)\/(\d+)\/images$/))) return { logos: [] };
+  if ((m = p.match(/^\/3\/(movie|tv)\/(\d+)\/keywords$/))) return m[1] === 'movie' ? { id: Number(m[2]), keywords: [] } : { id: Number(m[2]), results: [] };
   if ((m = p.match(/^\/3\/(movie|tv)\/(\d+)$/))) { const it = find(m[1], Number(m[2])); return it ? details(m[1], it, url) : null; }
   if (p.startsWith('/3/person/')) return { results: [], cast: [] };
   return null;

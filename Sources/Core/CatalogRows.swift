@@ -176,15 +176,16 @@ nonisolated struct KeywordCache: @unchecked Sendable {
         defaults.set(map, forKey: key)
     }
 
-    /// The first result named exactly like the query (ignoring case), else the first result.
-    static func choose(_ results: [(id: Int, name: String)], query: String) -> Int? {
-        (results.first { $0.name.caseInsensitiveCompare(query) == .orderedSame } ?? results.first)?.id
+    /// The first result named exactly like the query (ignoring case), else the first result (unless `exactOnly`).
+    static func choose(_ results: [(id: Int, name: String)], query: String, exactOnly: Bool = false) -> Int? {
+        let exact = results.first { $0.name.caseInsensitiveCompare(query) == .orderedSame }
+        return (exactOnly ? exact : (exact ?? results.first))?.id
     }
 
     /// From the cache, else through `search` (which is asked once, and only when nothing fresh is kept). nil when nothing is found.
-    func resolve(_ query: String, now: Date = Date(), search: (String) async -> [(id: Int, name: String)]) async -> Int? {
+    func resolve(_ query: String, now: Date = Date(), exactOnly: Bool = false, search: (String) async -> [(id: Int, name: String)]) async -> Int? {
         if let cached = id(for: query, now: now) { return cached }
-        guard let found = Self.choose(await search(query), query: query) else { return nil }
+        guard let found = Self.choose(await search(query), query: query, exactOnly: exactOnly) else { return nil }
         store(found, for: query, now: now)
         return found
     }

@@ -96,6 +96,7 @@ struct RootView: View {
         .task {
             async let g: Void = catalog.loadGenres(settings.tmdb)
             async let c: Void = catalog.refresh(settings)
+            AdultScreen.shared.start(settings.tmdb)
             try? await Task.sleep(for: .milliseconds(900))
             withAnimation(.easeOut(duration: 0.45)) { splash = false }
             _ = await (g, c)

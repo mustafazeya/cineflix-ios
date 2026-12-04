@@ -23,6 +23,7 @@ install-iphone.sh        build and install on paired iPhones
 | `Core/MediaServer.swift` | Resolves stream URLs and the optional catalog from your server, bearer token handling |
 | `Core/Library.swift` | My List, watched state, ratings, progress, Continue Watching and the resume points of saved links and MEGA files (stored on the device, synced per profile) |
 | `Core/KidsFilter.swift` | Kids profile rules: rating levels, discover limits and the one `isKidSafe` check used by every list, search and title page |
+| `Core/AdultContent.swift`, `Core/AdultScreen.swift`, `Core/KeywordScreen.swift` | Adult filtering for every profile: `include_adult=false`, keyword ids for `without_keywords` on discover, per-title keyword check for search, recommendations and collection parts, the title-name rule, and the hiding of saved titles (`Library.shownMyList`, `watchedItems`, `continueWatching`); the popular-title list on disk is versioned in `TitlePool` |
 | `Core/AppSettings.swift` | Settings with build-time defaults, and the server catalog state |
 | `Core/SubtitleSync.swift` | Pure checks of a subtitle against the video length (stretch verdict, scale, sync to a line) |
 | `Core/Collections.swift` | TMDB collection parsing and the ordering rules (release order, year span, the movie to play next); `TMDB.collection(_:)` and `searchCollections(_:)` use it |

@@ -23,7 +23,11 @@ struct DetailView: View {
             if let d = details {
                 content(d)
             } else if blocked {
-                EmptyState(title: "Not available on this profile", message: "This title is outside the age limit set for this profile.", systemImage: "hand.raised")
+                if settings.kidsPolicy == nil {
+                    EmptyState(title: "This title is not available.", message: "", systemImage: "hand.raised")
+                } else {
+                    EmptyState(title: "Not available on this profile", message: "This title is outside the age limit set for this profile.", systemImage: "hand.raised")
+                }
             } else if let error {
                 EmptyState(title: "Couldn't load this title", message: error, systemImage: "exclamationmark.triangle")
             } else {

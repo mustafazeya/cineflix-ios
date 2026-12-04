@@ -1,37 +1,5 @@
 import Foundation
 
-enum MediaType: String, Codable, Hashable, Sendable {
-    case movie, tv
-
-    var label: String { self == .movie ? "Movie" : "Series" }
-}
-
-struct MediaRef: Hashable, Codable, Sendable {
-    let type: MediaType
-    let id: Int
-
-    var key: String { "\(type.rawValue):\(id)" }
-}
-
-struct MediaItem: Hashable, Codable, Sendable {
-    var id: Int
-    var type: MediaType
-    var title: String
-    var overview: String = ""
-    var posterPath: String?
-    var backdropPath: String?
-    var voteAverage: Double = 0
-    var voteCount: Int = 0
-    var date: String?
-    var genreIDs: [Int] = []
-    var popularity: Double = 0
-    var episodeCount: Int = 0
-
-    var ref: MediaRef { MediaRef(type: type, id: id) }
-    var year: String? { date.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil } }
-    var rating: String? { voteAverage > 0 ? String(format: "%.1f", voteAverage) : nil }
-}
-
 struct Genre: Codable, Hashable, Sendable, Identifiable {
     let id: Int
     let name: String
@@ -117,6 +85,8 @@ private struct RawItem: Decodable {
     let mediaType: String?
     let title: String?
     let name: String?
+    let originalTitle: String?
+    let originalName: String?
     let overview: String?
     let posterPath: String?
     let backdropPath: String?
@@ -127,6 +97,12 @@ private struct RawItem: Decodable {
     let genreIds: [Int]?
     let popularity: Double?
     let episodeCount: Int?
+    let adult: Bool?
+
+    /// Flagged adult by TMDB, or a little-known title that is named like an erotic one.
+    var isAdult: Bool {
+        adult == true || AdultContent.titleLooksErotic([title, name, originalTitle, originalName], voteCount: voteCount)
+    }
 
     func item(default type: MediaType?) -> MediaItem? {
         guard let t = mediaType.flatMap(MediaType.init(rawValue:)) ?? type else { return nil }
@@ -135,7 +111,7 @@ private struct RawItem: Decodable {
                          posterPath: posterPath, backdropPath: backdropPath,
                          voteAverage: voteAverage ?? 0, voteCount: voteCount ?? 0,
                          date: date, genreIDs: genreIds ?? [], popularity: popularity ?? 0,
-                         episodeCount: episodeCount ?? 0)
+                         episodeCount: episodeCount ?? 0, adult: adult, originalTitle: originalTitle ?? originalName)
     }
 }
 
@@ -173,10 +149,13 @@ private struct RawDetails: Decodable {
     }
     struct Creator: Decodable { let id: Int?; let name: String }
 
+    let keywords: KeywordListPayload?
     let id: Int
     let adult: Bool?
     let title: String?
     let name: String?
+    let originalTitle: String?
+    let originalName: String?
     let overview: String?
     let tagline: String?
     let posterPath: String?
@@ -216,6 +195,7 @@ private struct RawPeople: Decodable {
         let profilePath: String?
         let knownForDepartment: String?
         let knownFor: [RawItem]?
+        let adult: Bool?
     }
     let results: [P]
 }
@@ -290,12 +270,10 @@ struct TMDB: Sendable {
 
     private func fetch<T: Decodable>(_ path: String, _ query: [String: String] = [:], ttl: TimeInterval = 1800) async throws -> T {
         guard !token.isEmpty else { throw Failure.noToken }
-        var q = query
-        if q["language"] == nil { q["language"] = language }
+        var q = AdultContent.requestQuery(query, language: language)
         var headers = ["Accept": "application/json"]
         if token.count > 40 { headers["Authorization"] = "Bearer \(token)" } else { q["api_key"] = token }
 
-        if kids != nil { q["include_adult"] = "false" }
         var comps = URLComponents(string: Self.endpoint + path)!
         comps.queryItems = q.filter { !$0.value.isEmpty }.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         let url = comps.url!
@@ -318,13 +296,33 @@ struct TMDB: Sendable {
     }
 
     private func playable(_ raw: [RawItem], _ type: MediaType?) -> [MediaItem] {
-        raw.compactMap { $0.item(default: type) }.filter { $0.posterPath != nil || $0.backdropPath != nil }
+        raw.filter { !$0.isAdult }.compactMap { $0.item(default: type) }.filter { $0.posterPath != nil || $0.backdropPath != nil }
     }
 
     /// For a kids profile, drops everything that is not kid-safe. Other profiles get the list unchanged.
     private func limited(_ items: [MediaItem]) async -> [MediaItem] {
         guard let kids else { return items }
         return await KidsFilter.shared.filter(items, policy: kids, tmdb: self)
+    }
+
+    /// Drops the titles with an erotic keyword (one check per title, remembered for the session). Used for search, recommendations and
+    /// collection parts only; the big rows are limited through the discover query, and person credits by the adult flag and title rule.
+    private func screened(_ items: [MediaItem]) async -> [MediaItem] {
+        await AdultScreen.shared.filter(items, tmdb: self)
+    }
+
+    /// The names of a title's keywords, nil when the request fails.
+    func keywordNames(_ ref: MediaRef) async -> [String]? {
+        guard let p: KeywordListPayload = try? await fetch("/\(ref.type.rawValue)/\(ref.id)/keywords", ttl: 86400) else { return nil }
+        return p.names
+    }
+
+    /// The id of an erotic keyword by its exact name (kept 30 days), nil when TMDB has none by that name.
+    func eroticKeywordID(_ name: String) async -> Int? {
+        await KeywordCache().resolve(name, exactOnly: true) { q in
+            guard let p: KeywordSearchPayload = try? await fetch("/search/keyword", ["query": q], ttl: 86400) else { return [] }
+            return p.results.map { ($0.id, $0.name) }
+        }
     }
 
     // MARK: Ratings
@@ -369,6 +367,7 @@ struct TMDB: Sendable {
         var q = ["sort_by": "popularity.desc", "vote_count.gte": "50"]
         params.forEach { q[$0.key] = $0.value }
         if let kids { q = kids.discover(type, q) }
+        q = AdultContent.discoverQuery(q, keywordIDs: await AdultScreen.shared.idsForDiscover(self))
         let p: RawPage = try await fetch("/discover/\(type.rawValue)", q)
         return ItemPage(items: await limited(playable(p.results, type)), totalPages: p.totalPages ?? 1)
     }
@@ -388,7 +387,7 @@ struct TMDB: Sendable {
         let first = try await find(query)
         let close = first.filter { SmartSearch.similarity(query, $0.title) >= 0.8 }.count
         // Plenty of close matches: TMDB understood the text, nothing to correct.
-        if first.count >= 5 && close >= 3 { return first }
+        if first.count >= 5 && close >= 3 { return await finalCheck(first) }
 
         // Otherwise also try likely corrections of what was typed, and the popular titles kept on this phone (they catch slips
         // no correction guesses, such as a missing letter), and rank everything by how close the title is.
@@ -398,18 +397,18 @@ struct TMDB: Sendable {
             for await list in group { lists.append(list) }
             return lists
         }
-        let pool = await TitlePool.shared.items(self).filter { SmartSearch.similarity(query, $0.title) >= 0.7 }
+        let pool = AdultContent.visible(await TitlePool.shared.items(self)).filter { SmartSearch.similarity(query, $0.title) >= 0.7 }
         let fromPool = await limited(pool)
 
-        var seen = Set<String>()
-        var scored: [(item: MediaItem, score: Double)] = []
-        for item in first + corrected.flatMap({ $0 }) + fromPool where seen.insert("\(item.type.rawValue):\(item.id)").inserted {
-            let score = SmartSearch.similarity(query, item.title)
-            if score >= 0.6 { scored.append((item, score)) }
-        }
-        if scored.isEmpty { return first }
-        scored.sort { $0.score != $1.score ? $0.score > $1.score : $0.item.popularity > $1.item.popularity }
-        return scored.prefix(40).map(\.item)
+        let ranked = SearchMerge.ranked(query: query, lists: [first] + corrected + [fromPool])
+        return await finalCheck(ranked.isEmpty ? first : ranked)
+    }
+
+    /// The last step of a search, after merging and ranking and before the list is cut: the same check as the title page, on a few more
+    /// titles than will be shown, so what survives is not blocked by the page it opens.
+    private func finalCheck(_ ranked: [MediaItem]) async -> [MediaItem] {
+        let checked = await screened(Array(ranked.prefix(SearchMerge.checkCount)))
+        return Array(checked.prefix(SearchMerge.limit))
     }
 
     func genres(_ type: MediaType) async throws -> [Genre] {
@@ -419,21 +418,25 @@ struct TMDB: Sendable {
 
     // MARK: People
 
-    private func people(_ raw: RawPeople) -> [Person] {
-        raw.results.map { p in
-            let known = (p.knownFor ?? []).compactMap { $0.title ?? $0.name }.prefix(2).joined(separator: ", ")
+    /// The people of a result. The titles they are known for go through the same check as search results.
+    private func people(_ raw: RawPeople) async -> [Person] {
+        let list = raw.results.filter { $0.adult != true }
+        let titles = list.map { ($0.knownFor ?? []).filter { !$0.isAdult }.compactMap { $0.item(default: nil) }.prefix(3) }
+        let allowed = Set(await screened(titles.flatMap { Array($0) }).map(\.ref))
+        return zip(list, titles).map { p, items in
+            let known = items.filter { allowed.contains($0.ref) }.prefix(2).map(\.title).joined(separator: ", ")
             return Person(id: p.id, name: p.name, profilePath: p.profilePath, department: p.knownForDepartment, knownFor: known)
         }
     }
 
     func searchPeople(_ query: String) async throws -> [Person] {
         let r: RawPeople = try await fetch("/search/person", ["query": query, "include_adult": "false"], ttl: 300)
-        return people(r)
+        return await people(r)
     }
 
     func popularPeople() async throws -> [Person] {
         let r: RawPeople = try await fetch("/person/popular")
-        return people(r).filter { $0.department == "Acting" }
+        return await people(r).filter { $0.department == "Acting" }
     }
 
     func personCredits(_ id: Int, _ type: MediaType) async throws -> [MediaItem] {
@@ -474,10 +477,14 @@ struct TMDB: Sendable {
     func details(_ ref: MediaRef) async throws -> TitleDetails {
         let lang = String(language.prefix(2))
         let extra = ref.type == .movie
-            ? "credits,videos,recommendations,release_dates,images"
-            : "credits,videos,recommendations,content_ratings,images"
+            ? "credits,videos,recommendations,release_dates,images,keywords"
+            : "credits,videos,recommendations,content_ratings,images,keywords"
         let d: RawDetails = try await fetch("/\(ref.type.rawValue)/\(ref.id)",
                                             ["append_to_response": extra, "include_image_language": "\(lang),en,null"])
+        let blockedTitle = AdultContent.blocks(adult: d.adult, titles: [d.title, d.name, d.originalTitle, d.originalName],
+                                               voteCount: d.voteCount, keywordNames: d.keywords?.names ?? [])
+        AdultScreen.shared.record(ref, blocked: blockedTitle)
+        if blockedTitle { throw Failure.blocked }
         if let kids {
             let rating = ref.type == .movie ? Self.movieRating(d.releaseDates) : Self.tvRating(d.contentRatings)
             KidsFilter.shared.record(ref, rating: rating)
@@ -487,7 +494,7 @@ struct TMDB: Sendable {
         let item = MediaItem(id: d.id, type: ref.type, title: d.title ?? d.name ?? "", overview: d.overview ?? "",
                              posterPath: d.posterPath, backdropPath: d.backdropPath,
                              voteAverage: d.voteAverage ?? 0, voteCount: d.voteCount ?? 0, date: date,
-                             genreIDs: (d.genres ?? []).map(\.id))
+                             genreIDs: (d.genres ?? []).map(\.id), adult: d.adult, originalTitle: d.originalTitle ?? d.originalName)
 
         let videos = (d.videos?.results ?? []).filter { $0.site == "YouTube" }
         let trailer = videos.first { $0.type == "Trailer" && $0.official == true }
@@ -527,7 +534,7 @@ struct TMDB: Sendable {
             cast: Array((d.credits?.cast ?? []).prefix(20)),
             credit: credit,
             trailerKey: trailer?.key,
-            recommendations: await limited(playable(d.recommendations?.results ?? [], ref.type).filter { $0.posterPath != nil }),
+            recommendations: await screened(await limited(playable(d.recommendations?.results ?? [], ref.type).filter { $0.posterPath != nil })),
             certification: (cert?.isEmpty == false) ? cert : nil,
             logoPath: Self.bestLogo(d.images?.logos ?? [], lang: lang),
             collection: ref.type == .movie ? d.belongsToCollection : nil,
@@ -542,7 +549,7 @@ struct TMDB: Sendable {
         var items: [MediaItem] = []
         for kind in ["recommendations", "similar"] {
             guard let p: RawPage = try? await fetch("/\(ref.type.rawValue)/\(ref.id)/\(kind)") else { continue }
-            items = await limited(playable(p.results, ref.type).filter { $0.posterPath != nil })
+            items = await screened(await limited(playable(p.results, ref.type).filter { $0.posterPath != nil }))
             if !items.isEmpty { break }
         }
         if !Task.isCancelled { RecommendationCache.shared.set(key, items) }     // a row scrolled away mid-load must not cache an empty list
@@ -553,20 +560,28 @@ struct TMDB: Sendable {
     /// dropped and a kids profile only gets what its policy allows. Throws `blocked` when a kids profile is left with nothing.
     func collection(_ id: Int) async throws -> CollectionInfo {
         let c: CollectionPayload = try await fetch("/collection/\(id)")
-        let items = (c.parts ?? []).map { p in
+        let items = (c.parts ?? []).filter { $0.adult != true && !AdultContent.titleLooksErotic([$0.title, $0.originalTitle], voteCount: $0.voteCount) }.map { p in
             MediaItem(id: p.id, type: .movie, title: p.title ?? "", overview: p.overview ?? "", posterPath: p.posterPath,
                       backdropPath: p.backdropPath, voteAverage: p.voteAverage ?? 0, voteCount: p.voteCount ?? 0,
                       date: (p.releaseDate?.isEmpty == false) ? p.releaseDate : nil, genreIDs: p.genreIds ?? [], popularity: p.popularity ?? 0)
         }.filter { $0.posterPath != nil || $0.backdropPath != nil }
-        let parts = CollectionOrder.sorted(await limited(items), date: \.date)
-        if kids != nil, parts.isEmpty { throw Failure.blocked }
+        let parts = CollectionOrder.sorted(await screened(await limited(items)), date: \.date)
+        if parts.isEmpty, kids != nil || !(c.parts ?? []).isEmpty { throw Failure.blocked }
         return CollectionInfo(id: c.id, name: c.name, overview: c.overview ?? "", posterPath: c.posterPath, backdropPath: c.backdropPath, parts: parts)
     }
 
     /// Collections whose name matches the text (one request). A kids profile gets none: a collection has no rating of its own.
     func searchCollections(_ query: String) async -> [CollectionRef] {
         guard kids == nil, let p: CollectionSearch = try? await fetch("/search/collection", ["query": query, "include_adult": "false"], ttl: 300) else { return [] }
-        return p.results.filter { $0.posterPath != nil || $0.backdropPath != nil }
+        // Like a title, a collection is dropped when its name is erotic or when its movies are all blocked (the screen would open empty).
+        let shown = p.results.filter { ($0.posterPath != nil || $0.backdropPath != nil) && !AdultContent.titleLooksErotic([$0.name], voteCount: nil) }
+        let open = await withTaskGroup(of: Int?.self) { group in
+            for c in shown.prefix(6) { group.addTask { (try? await self.collection(c.id)) == nil ? nil : c.id } }
+            var ids = Set<Int>()
+            for await id in group { if let id { ids.insert(id) } }
+            return ids
+        }
+        return shown.prefix(6).filter { open.contains($0.id) }
     }
 
     /// The region the availability and "Top 10 in" rows use: the Region setting, US when it is empty.

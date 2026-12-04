@@ -73,6 +73,10 @@ targets:
       - Sources/Features/Player/PageAutoPlay.swift
       - Sources/Core/Collections.swift
       - Sources/Core/CatalogRows.swift
+      - Sources/Core/AdultContent.swift
+      - Sources/Core/MediaItem.swift
+      - Sources/Core/KeywordScreen.swift
+      - Sources/Core/SmartSearch.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CF_BUNDLE_ID).tests
